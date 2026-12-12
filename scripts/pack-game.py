@@ -1,0 +1,573 @@
+#!/usr/bin/env python3
+"""Validate or assemble a Phase 1 game pack (host only; never installs an APK)."""
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import zipfile
+import zlib
+
+import pe_icon
+import pack_signing
+
+
+APP_ID = "com.winlator"
+PROFILE = "wined3d-gladio"
+PACK_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,95}")
+DOS_DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]")
+WINDOWS_INVALID = set('<>:"/\\|?*')
+LAUNCH_METACHARS = set("';&%!^$`()")
+REPARSE_POINT = 0x400
+MAX_ICON_BYTES = 16 * 1024 * 1024
+
+
+class PackError(ValueError):
+    pass
+
+
+@dataclass
+class Pack:
+    metadata: dict
+    icon: Path | None
+    files: dict
+
+
+def closed_object(value, location, required, optional=()):
+    if not isinstance(value, dict):
+        raise PackError(f"{location} must be an object")
+    missing = set(required) - value.keys()
+    unknown = value.keys() - set(required) - set(optional)
+    if missing or unknown:
+        raise PackError(f"{location}: missing {sorted(missing)}, unknown {sorted(unknown)}")
+    return value
+
+
+def strict_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise PackError(f"duplicate JSON field: {key!r}")
+        result[key] = value
+    return result
+
+
+def reject_constant(value):
+    raise PackError(f"invalid JSON constant: {value}")
+
+
+def safe_text(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise PackError(f"{field} must be a nonempty string")
+    if any(unicodedata.category(ch) in {"Cc", "Cf", "Cs"} or ch in "\ufffe\uffff" for ch in value):
+        raise PackError(f"{field} contains an invalid Unicode character")
+    return value
+
+
+def name_key(name):
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).upper().casefold())
+
+
+def name_check(name, field):
+    safe_text(name, field)
+    if (any(ch in WINDOWS_INVALID for ch in name) or name.endswith((".", " "))
+            or DOS_DEVICE.fullmatch(name.split(".", 1)[0].rstrip(" ").upper())
+            or len(name.encode("utf-16-le")) > 510):
+        raise PackError(f"{field} has an invalid Windows component: {name!r}")
+    return name
+
+
+def relative_parts(value, field):
+    return tuple(name_check(part, field) for part in safe_text(value, field).replace("\\", "/").split("/"))
+
+
+def drive_parts(value, field, directory=False):
+    value = safe_text(value, field).replace("\\", "/")
+    if not re.match(r"^[CcDd]:/", value):
+        raise PackError(f"{field} must be an absolute C:/ or D:/ Windows path")
+    rest = value[3:]
+    if directory and rest.endswith("/"):
+        rest = rest[:-1]
+    if (not directory and not rest) or (not rest and value != value[:3]):
+        raise PackError(f"invalid {field} path: {value!r}")
+    if any(ch in LAUNCH_METACHARS for ch in rest):
+        raise PackError(f"{field} contains a shell metacharacter not supported in Phase 1")
+    return (value[0].upper(),) + (relative_parts(rest, field) if rest else ())
+
+
+def windows_path(parts):
+    return parts[0] + ":/" + "/".join(parts[1:])
+
+
+def node_mode(path):
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & REPARSE_POINT:
+        raise PackError(f"symbolic link or reparse point is not allowed: {path}")
+    if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+        raise PackError(f"not a regular file or directory: {path}")
+    return info.st_mode
+
+
+def directory_path(path):
+    for parent in reversed(path.parents):
+        if not stat.S_ISDIR(node_mode(parent)):
+            raise PackError(f"not a directory: {parent}")
+    if not stat.S_ISDIR(node_mode(path)):
+        raise PackError(f"not a directory: {path}")
+
+
+def resolve_relative_file(root, parts, field):
+    path = root
+    for index, part in enumerate(parts):
+        matches = [entry for entry in path.iterdir() if name_key(entry.name) == name_key(part)]
+        if len(matches) != 1:
+            raise PackError(f"{field} component {part!r} is missing or has a Windows name collision")
+        path = matches[0]
+        name_check(path.name, field)
+        expected = stat.S_ISREG if index == len(parts) - 1 else stat.S_ISDIR
+        if not expected(node_mode(path)):
+            raise PackError(f"{field} has an unexpected file type: {path}")
+    return path
+
+
+def scan_drives(root):
+    files = {}
+    dirs = {}
+
+    def scan(parent, parts):
+        seen = set()
+        contains_file = False
+        for path in sorted(parent.iterdir()):
+            name = name_check(path.name, str(path))
+            key = name_key(name)
+            if key in seen:
+                raise PackError(f"Windows name/case collision in {parent}: {name!r}")
+            seen.add(key)
+            if parts == ("C",) and key == "windows":
+                raise PackError("C/windows overlay is not allowed in Phase 1")
+            child = parts + (name,)
+            if stat.S_ISDIR(node_mode(path)):
+                contains_file |= scan(path, child)
+            else:
+                files[child] = path
+                contains_file = True
+        if contains_file:
+            dirs[tuple(map(name_key, parts))] = parts
+        return contains_file
+
+    for drive in ("C", "D"):
+        matches = [entry for entry in root.iterdir() if name_key(entry.name) == drive.lower()]
+        if not matches:
+            continue
+        if len(matches) != 1 or matches[0].name != drive:
+            raise PackError(f"the drive directory must be spelled exactly {drive}/ with no aliases")
+        if not stat.S_ISDIR(node_mode(matches[0])):
+            raise PackError(f"{drive}/ must be a directory")
+        scan(matches[0], (drive,))
+    return files, dirs
+
+
+def validate_pe(path):
+    with path.open("rb") as stream:
+        header = stream.read(64)
+        if len(header) != 64 or header[:2] != b"MZ":
+            raise PackError(f"launch.exe is not a Windows PE executable: {path}")
+        offset = struct.unpack_from("<I", header, 60)[0]
+        size = os.fstat(stream.fileno()).st_size
+        if not 64 <= offset <= size - 26:
+            raise PackError(f"launch.exe has an invalid PE header offset: {path}")
+        stream.seek(offset)
+        pe = stream.read(26)
+    machine, sections = struct.unpack_from("<HH", pe, 4)
+    opt_size, flags, magic = struct.unpack_from("<HHH", pe, 20)
+    min_optional = {(0x14c, 0x10b): 96, (0x8664, 0x20b): 112}.get((machine, magic))
+    if (pe[:4] != b"PE\0\0" or not min_optional or opt_size < min_optional
+            or not 1 <= sections <= 96 or not flags & 2 or flags & 0x2000
+            or offset + 24 + opt_size + sections * 40 > size):
+        raise PackError(f"launch.exe must be a valid x86/x64 executable PE (not a DLL): {path}")
+
+
+def read_icon(path):
+    """Check PNG framing and chunk CRCs before passing it to Android's image decoder."""
+    with path.open("rb") as stream:
+        return validate_icon_png(stream.read(MAX_ICON_BYTES + 1))
+
+
+def game_icon(exe):
+    try:
+        icon = pe_icon.extract_icon(exe)
+        if icon is not None:
+            return validate_icon_png(icon), "@exe"
+    except ValueError as exc:
+        raise PackError(f"Cannot extract launch.exe icon: {exc}. Supply app.icon to override.") from exc
+    return pe_icon.default_icon(), "@default"
+
+
+def validate_icon_png(data):
+    if len(data) > MAX_ICON_BYTES or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise PackError("app.icon must be a PNG no larger than 16 MiB")
+    pos = 8
+    has_image = False
+    while pos + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", data, pos)
+        end = pos + 12 + length
+        if end > len(data) or zlib.crc32(data[pos + 4:end - 4]) != struct.unpack_from(">I", data, end - 4)[0]:
+            break
+        if pos == 8:
+            if kind != b"IHDR" or length != 13:
+                break
+            width, height, depth, color, compression, filters, interlace = struct.unpack_from(">IIBBBBB", data, pos + 8)
+            valid_depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+            if (not (1 <= width <= 4096 and 1 <= height <= 4096)
+                    or depth not in valid_depths.get(color, ()) or compression or filters or interlace > 1):
+                break
+        if kind == b"IDAT" and length:
+            has_image = True
+        if kind == b"IEND":
+            if has_image and not length and end == len(data):
+                return data
+            break
+        pos = end
+    raise PackError("app.icon is not a structurally valid PNG (maximum dimensions 4096x4096)")
+
+
+def validate_pack(root, expected_app_id=APP_ID):
+    directory_path(root)
+    config = resolve_relative_file(root, ("pack.json",), "pack.json")
+    if config.name != "pack.json":
+        raise PackError("the configuration file must be spelled pack.json")
+    with config.open(encoding="utf-8") as stream:
+        raw = json.load(stream, object_pairs_hook=strict_object, parse_constant=reject_constant)
+    closed_object(raw, "pack.json", ("schemaVersion", "app", "launch"), ("packId", "runtime"))
+    if type(raw["schemaVersion"]) is not int or raw["schemaVersion"] != 1:
+        raise PackError("schemaVersion must be 1")
+    app = closed_object(raw["app"], "app", ("id", "name", "versionCode", "versionName"), ("icon",))
+    if app["id"] != expected_app_id:
+        raise PackError(f"app.id must be {expected_app_id} for the selected runtime")
+    safe_text(app["name"], "app.name")
+    safe_text(app["versionName"], "app.versionName")
+    if type(app["versionCode"]) is not int or not 1 <= app["versionCode"] <= 2100000000:
+        raise PackError("app.versionCode must be an integer from 1 to 2100000000")
+    icon = None
+    if "icon" in app:
+        icon = resolve_relative_file(root, relative_parts(app["icon"], "app.icon"), "app.icon")
+        if icon.suffix.lower() != ".png":
+            raise PackError("app.icon must be a project-relative PNG path")
+        read_icon(icon)
+
+    launch = closed_object(raw["launch"], "launch", ("exe",), ("cwd", "args"))
+    if launch.get("args", []) != []:
+        raise PackError("launch.args must be omitted or [] until runtime quoting is supported")
+    files, dirs = scan_drives(root)
+    exe_request = drive_parts(launch["exe"], "launch.exe")
+    file_index = {tuple(map(name_key, path)): path for path in files}
+    exe = file_index.get(tuple(map(name_key, exe_request)))
+    if not exe or Path(exe[-1]).suffix.lower() != ".exe":
+        raise PackError("launch.exe must point to a packaged .exe file")
+    # Check canonical disk spelling too, so case-insensitive lookup cannot change quoting semantics.
+    drive_parts(windows_path(exe), "launch.exe")
+    validate_pe(files[exe])
+    icon_source = icon.relative_to(root).as_posix() if icon is not None else game_icon(files[exe])[1]
+    cwd = exe[:-1]
+    if "cwd" in launch:
+        cwd_request = drive_parts(launch["cwd"], "launch.cwd", directory=True)
+        cwd = dirs.get(tuple(map(name_key, cwd_request)))
+        if not cwd:
+            raise PackError("launch.cwd must be a packaged directory containing a file (possibly nested)")
+        drive_parts(windows_path(cwd), "launch.cwd", directory=True)
+
+    if "packId" in raw:
+        pack_id = raw["packId"]
+        if not isinstance(pack_id, str) or not PACK_ID.fullmatch(pack_id):
+            raise PackError("packId must match [a-z0-9][a-z0-9._-]{0,95}")
+    else:
+        identity = json.dumps([app["id"], app["name"], name_key(windows_path(exe))], ensure_ascii=False, separators=(",", ":"))
+        pack_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    metadata = {
+        "schemaVersion": 1,
+        "packId": pack_id,
+        "app": {**app, "icon": icon_source},
+        "launch": {"exe": windows_path(exe), "cwd": windows_path(cwd), "args": []},
+    }
+    if "runtime" in raw:
+        runtime = closed_object(raw["runtime"], "runtime", (), ("profile", "screenSize", "presentFlipInvert"))
+        if runtime.get("profile", PROFILE) != PROFILE:
+            raise PackError(f"runtime.profile must be {PROFILE}")
+        metadata["runtime"] = {"profile": PROFILE}
+        if 'presentFlipInvert' in runtime:
+            if type(runtime['presentFlipInvert']) is not bool:
+                raise PackError('runtime.presentFlipInvert must be a boolean')
+            metadata['runtime']['presentFlipInvert'] = runtime['presentFlipInvert']
+        if "screenSize" in runtime:
+            screen = runtime["screenSize"]
+            match = re.fullmatch(r"([1-9][0-9]{0,3})x([1-9][0-9]{0,3})", screen) if isinstance(screen, str) else None
+            if not match or max(map(int, match.groups())) > 8192:
+                raise PackError("runtime.screenSize must be WIDTHxHEIGHT with each dimension in 1..8192")
+            metadata["runtime"]["screenSize"] = screen
+    return Pack(metadata, icon, files)
+
+
+def android_string(text):
+    # AAPT's double-quoted literal preserves whitespace and treats @/? as text.
+    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + '"'
+
+
+def stage_pack(pack, generated):
+    assets = generated / "assets" / "packaged"
+    blobs = assets / "blobs"
+    blobs.mkdir(parents=True)
+    manifest = []
+    app = dict(pack.metadata["app"])
+    icon_data = None
+    for parts, source in sorted(pack.files.items(), key=lambda item: "/".join(item[0])):
+        # Keep Windows names in JSON. AGP's ZIP writer can omit the UTF-8 flag
+        # for non-ASCII asset names; hex blob names also avoid asset ignore rules.
+        dest = generated / "staged-file"
+        digest = hashlib.sha256()
+        size = 0
+        if not stat.S_ISREG(node_mode(source)):
+            raise PackError(f"input changed while staging: {source}")
+        with source.open("rb") as reader, dest.open("xb") as writer:
+            for data in iter(lambda: reader.read(1024 * 1024), b""):
+                writer.write(data)
+                digest.update(data)
+                size += len(data)
+        if windows_path(parts) == pack.metadata["launch"]["exe"]:
+            validate_pe(dest)
+            if pack.icon is None:
+                icon_data, app["icon"] = game_icon(dest)
+        sha256 = digest.hexdigest()
+        blob = blobs / sha256
+        if blob.exists():
+            if blob.stat().st_size != size:
+                raise PackError("payload SHA-256 collision with unequal sizes")
+            dest.unlink()
+        else:
+            dest.rename(blob)
+        manifest.append({"path": "/".join(parts), "sha256": sha256, "size": size})
+    document = {**pack.metadata, "app": app, "files": manifest}
+    (assets / "pack.json").write_bytes((json.dumps(document, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    values = generated / "res" / "values"
+    icons = generated / "res" / "drawable-nodpi"
+    values.mkdir(parents=True)
+    icons.mkdir(parents=True)
+    label = android_string(pack.metadata["app"]["name"])
+    (values / "pack_branding.xml").write_bytes(f'<resources>\n    <string name="pack_app_name" translatable="false">{label}</string>\n</resources>\n'.encode("utf-8"))
+    if pack.icon is not None:
+        if not stat.S_ISREG(node_mode(pack.icon)):
+            raise PackError("app.icon changed while staging")
+        icon_data = read_icon(pack.icon)
+    if icon_data is None:
+        raise PackError("launch.exe was not staged for icon extraction")
+    (icons / "pack_app_icon.png").write_bytes(icon_data)
+    return document
+
+
+def verify_apk(apk, generated, document, runtime_hashes=None):
+    pack_asset = "assets/packaged/pack.json"
+    expected = {"assets/packaged/blobs/" + item["sha256"]: item for item in document["files"]}
+    with zipfile.ZipFile(apk) as archive:
+        if (archive.namelist().count(pack_asset) != 1
+                or archive.read(pack_asset) != (generated / pack_asset).read_bytes()):
+            raise PackError("APK contains stale or incorrect packaged/pack.json")
+        launcher = 'assets/packaged/pack-launch.exe'
+        if (generated / launcher).is_file():
+            data = (generated / launcher).read_bytes()
+            expected[launcher] = {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+        experiment = 'assets/packaged/runtime-experiment.json'
+        if runtime_hashes is not None:
+            if (archive.namelist().count(experiment) != 1
+                    or archive.read(experiment) != (generated / experiment).read_bytes()):
+                raise PackError('APK does not contain the expected experimental marker')
+            for name, checksum in runtime_hashes.items():
+                entry = 'assets/' + name
+                if archive.namelist().count(entry) != 1:
+                    raise PackError(f'APK must contain exactly one relocated runtime archive: {entry}')
+                with archive.open(entry) as stream:
+                    sha = hashlib.sha256()
+                    for chunk in iter(lambda: stream.read(1 << 20), b''):
+                        sha.update(chunk)
+                if sha.hexdigest() != checksum:
+                    raise PackError(f'APK runtime archive mismatch: {entry}')
+        seen = set()
+        for member in archive.infolist():
+            name = member.filename
+            if (member.is_dir() or not name.startswith("assets/packaged/") or name == pack_asset
+                    or (runtime_hashes is not None and name == experiment)):
+                continue
+            spec = expected.get(name)
+            if not spec or name in seen or member.file_size != spec["size"]:
+                raise PackError(f"APK contains an unexpected, duplicate, or incorrect pack asset: {name}")
+            with archive.open(member) as stream:
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != spec["sha256"]:
+                raise PackError(f"APK asset bytes do not match pack manifest: {name}")
+            seen.add(name)
+        if seen != expected.keys():
+            raise PackError(f"APK is missing pack assets: {', '.join(sorted(expected.keys() - seen)[:5])}")
+
+
+def assembled_apk(gradle_root, variant, app):
+    artifacts = gradle_root / "app" / "build" / "outputs" / "apk" / variant
+    info = json.loads((artifacts / "output-metadata.json").read_text(encoding="utf-8"))
+    elements = info.get("elements", [])
+    element = elements[0] if len(elements) == 1 else {}
+    apk_name = element.get("outputFile", "")
+    if (info.get("applicationId") != app["id"] or info.get("variantName") != variant
+            or element.get("versionCode") != app["versionCode"] or element.get("versionName") != app["versionName"]
+            or not isinstance(apk_name, str) or not apk_name.endswith(".apk")
+            or "/" in apk_name or "\\" in apk_name):
+        raise PackError("expected one APK matching the staged pack's variant and version")
+    apk = artifacts / apk_name
+    if not stat.S_ISREG(node_mode(apk)):
+        raise PackError("Gradle APK output is not a regular file")
+    return apk
+
+
+def experimental_runtime_profile(candidate):
+    directory_path(candidate)
+    profile = json.loads(resolve_relative_file(candidate, ('relocation.json',), 'relocation report').read_text(encoding='utf-8'))
+    package = profile.get('applicationId') if isinstance(profile, dict) else None
+    if (not isinstance(package, str) or package == APP_ID
+            or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+', package)):
+        raise PackError('invalid experimental runtime ID')
+    base = f'/data/data/{package}/'
+    room = len('/data/data/com.winlator/files/rootfs') - len(base)
+    if (room < 1 or profile.get('schemaVersion') != 1 or profile.get('status') != 'unverified-runtime-candidate'
+            or profile.get('expectedRuntimeAlias') != base + 'r' + '_' * (room - 1)
+            or profile.get('aliasTargetRelative') != 'files/rootfs'):
+        raise PackError('unsupported experimental runtime report')
+    return profile
+
+
+def stage_experimental_runtime(candidate, generated, repo, allowed_id):
+    # Verify the compiled package ID and never mix default and candidate assets.
+    profile = experimental_runtime_profile(candidate)
+    if profile['applicationId'] != allowed_id:
+        raise PackError('runtime candidate app ID differs from the game manifest')
+    source = candidate / 'assets'
+    directory_path(source)
+    expected = {}
+    for row in profile['archives']:
+        path = row['asset']
+        parts = relative_parts(path, 'experimental runtime archive path')
+        original = resolve_relative_file(repo / 'app/app/src/main/assets', parts, 'original runtime archive')
+        relocated = resolve_relative_file(source, parts, 'relocated runtime archive')
+        signature = row['outputSha256']
+        if path in expected or file_sha256(original) != row['sourceSha256'] or file_sha256(relocated) != signature:
+            raise PackError(f'experimental runtime archive mismatch: {path}')
+        expected[path] = signature
+    required = {'rootfs.tzst', 'rootfs_patches.tzst', 'container_pattern.tzst', 'box64/box64-0.4.4.tzst',
+                'graphics_driver/gladio-1.1.tzst', 'graphics_driver/vortek-2.1.tzst',
+                'graphics_driver/turnip-26.2.0.tzst', 'graphics_driver/virgl-23.1.9.tzst'}
+    if expected.keys() != required or (source / 'packaged').exists():
+        raise PackError('experimental runtime archive set is incomplete or conflicts with the game payload')
+    snapshot = generated / 'runtime-input'
+    shutil.copytree(source, snapshot / 'assets', symlinks=True)
+    subprocess.run([sys.executable, str(repo / 'scripts/stage-runtime-relocation.py'),
+                    str(repo / 'app/app/src/main/assets'), str(snapshot),
+                    '--application-id', allowed_id, '--verify-existing'], check=True)
+    subprocess.run([sys.executable, str(repo / 'scripts/audit-runtime-paths.py'), str(snapshot / 'assets'),
+                    '--fail-on-foreign', '--allow-package', allowed_id, '--allow-package', 'com.termux', '--json'],
+                   check=True, stdout=subprocess.DEVNULL)
+    (snapshot / 'assets').rename(generated / 'runtime-assets')
+    marker = {'schemaVersion': 1, 'applicationId': allowed_id, 'expectedRuntimeAlias': profile['expectedRuntimeAlias']}
+    (generated / 'assets/packaged/runtime-experiment.json').write_text(json.dumps(marker), encoding='utf-8')
+    return expected
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_pack(repo, pack, variant, output, runtime_candidate=None, signing_file=None):
+    gradle_options = {'env': pack_signing.release_env(repo, signing_file)} if variant == 'release' else {}
+    gradle_root = repo / "app"
+    staging_root = gradle_root / "app" / "build" / "generated" / "pack-game"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="input-", dir=staging_root) as temp:
+        generated = Path(temp)
+        metadata = stage_pack(pack, generated)
+        launch_helper = repo / 'scripts/pack-smoke/pack-launch.exe'
+        validate_pe(launch_helper)
+        shutil.copyfile(launch_helper, generated / 'assets/packaged/pack-launch.exe')
+        runtime_hashes = None
+        if runtime_candidate is not None:
+            runtime_hashes = stage_experimental_runtime(runtime_candidate, generated, repo, metadata['app']['id'])
+        wrapper = gradle_root / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        subprocess.run([str(wrapper), ":app:assemble" + variant.capitalize(),
+                        "-PgamePackDir=" + generated.relative_to(gradle_root).as_posix(),
+                        "-PgamePackVariant=" + variant], cwd=gradle_root, check=True, **gradle_options)
+        apk = assembled_apk(gradle_root, variant, metadata["app"])
+        # Verify the exact snapshot that will be published, not a shared Gradle
+        # output that another build may replace between verification and copy.
+        snapshot = generated / "assembled.apk"
+        shutil.copyfile(apk, snapshot)
+        verify_apk(snapshot, generated, metadata, runtime_hashes)
+        with snapshot.open("rb") as reader:
+            writer = output.open("xb")
+            try:
+                with writer:
+                    shutil.copyfileobj(reader, writer, length=1024 * 1024)
+            except BaseException:
+                output.unlink(missing_ok=True)
+                raise
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", type=Path, help="input directory containing pack.json and optional C/ and D/")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--validate-only", action="store_true", help="validate input, without staging or running Gradle")
+    mode.add_argument("--output", type=Path, help="new .apk output path (must not already exist)")
+    parser.add_argument("--variant", choices=("debug", "release"), default="debug", help="Gradle build variant (default: debug; release needs Android signing variables)")
+    parser.add_argument('--runtime-candidate', type=Path, help='use a pinned, locally generated runtime candidate for an alternate application ID')
+    parser.add_argument('--signing-env', type=Path, help='optional dotenv file for release (default: repository .env)')
+    args = parser.parse_args(argv)
+    try:
+        root = Path(os.path.abspath(args.project))
+        repo = Path(__file__).resolve().parent.parent
+        if args.output:
+            output = Path(os.path.abspath(args.output))
+            directory_path(output.parent)
+            if (output.suffix.lower() != ".apk" or output.exists() or output.is_symlink()
+                    or output.is_relative_to(root) or output.is_relative_to(repo / "app" / "app" / "src")):
+                raise PackError("--output must be a new .apk file outside the input and Android source trees")
+        if args.signing_env and (args.validate_only or args.variant != 'release'):
+            raise PackError('--signing-env is only used to build release APKs')
+        if args.runtime_candidate and args.validate_only:
+            raise PackError('--runtime-candidate requires an explicit output')
+        expected_id = experimental_runtime_profile(args.runtime_candidate)['applicationId'] if args.runtime_candidate else APP_ID
+        pack = validate_pack(root, expected_id)
+        if args.validate_only:
+            print(f"Valid pack {pack.metadata['packId']} ({len(pack.files)} files)")
+        else:
+            build_pack(repo, pack, args.variant, output, args.runtime_candidate, args.signing_env)
+            if args.runtime_candidate:
+                print('WARNING: isolated experimental runtime APK; device boot is not verified')
+            print(f"APK: {output}")
+    except (ValueError, OSError, zipfile.BadZipFile, KeyError, RecursionError, subprocess.CalledProcessError) as exc:
+        print(f"pack-game: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

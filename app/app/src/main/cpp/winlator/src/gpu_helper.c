@@ -1,0 +1,183 @@
+#include <jni.h>
+#include <malloc.h>
+#include <android/log.h>
+#include <stdlib.h>
+#include <string.h>
+#include <dlfcn.h>
+
+#define VK_NO_PROTOTYPES 1
+#include <vulkan/vulkan.h>
+#include <EGL/egl.h>
+
+#include "winlator.h"
+#include "file_utils.h"
+#include "host_cache.h"
+
+EGLContext globalEGLContext = EGL_NO_CONTEXT;
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_winlator_core_GPUHelper_vkGetDeviceExtensions(JNIEnv *env, jclass obj) {
+    VkInstanceCreateInfo createInfo = {0};
+    createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    VkExtensionProperties* properties = NULL;
+    jobjectArray stringArray = NULL;
+    VkResult result;
+    VkInstance instance = VK_NULL_HANDLE;
+
+    void* libvulkan = dlopen(LIBVULKAN_PATH, RTLD_NOW | RTLD_LOCAL);
+    if (!libvulkan) goto done;
+
+    PFN_vkCreateInstance vkCreateInstance = dlsym(libvulkan, "vkCreateInstance");
+    PFN_vkDestroyInstance vkDestroyInstance = dlsym(libvulkan, "vkDestroyInstance");
+    PFN_vkEnumeratePhysicalDevices vkEnumeratePhysicalDevices = dlsym(libvulkan, "vkEnumeratePhysicalDevices");
+    PFN_vkEnumerateDeviceExtensionProperties vkEnumerateDeviceExtensionProperties = dlsym(libvulkan, "vkEnumerateDeviceExtensionProperties");
+
+    result = vkCreateInstance(&createInfo, NULL, &instance);
+    if (result != VK_SUCCESS) goto done;
+
+    uint32_t deviceCount = 1;
+    VkPhysicalDevice physicalDevice;
+    result = vkEnumeratePhysicalDevices(instance, &deviceCount, &physicalDevice);
+    if (result != VK_SUCCESS && result != VK_INCOMPLETE) goto done;
+
+    uint32_t propertyCount = 0;
+    result = vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &propertyCount, NULL);
+    if (result != VK_SUCCESS || propertyCount == 0) goto done;
+
+    properties = calloc(propertyCount, sizeof(VkExtensionProperties));
+    result = vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &propertyCount, properties);
+    if (result != VK_SUCCESS) goto done;
+
+    stringArray = (*env)->NewObjectArray(env, propertyCount, (*env)->FindClass(env, "java/lang/String"), 0);
+    for (int i = 0; i < propertyCount; i++) {
+        jstring string = (*env)->NewStringUTF(env, properties[i].extensionName);
+        (*env)->SetObjectArrayElement(env, stringArray, i, string);
+    }
+
+done:
+    if (instance) vkDestroyInstance(instance, NULL);
+    if (properties) free(properties);
+    if (!stringArray) stringArray = (*env)->NewObjectArray(env, 0, (*env)->FindClass(env, "java/lang/String"), 0);
+    if (libvulkan) dlclose(libvulkan);
+    return stringArray;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_winlator_core_GPUHelper_vkGetApiVersionNative(JNIEnv* env, jclass cls, jstring hostCachePath) {
+    int version = 0;
+    char cacheFile[PATH_MAX];
+    char* cacheDirectory = hostCacheCopyDirectory(env, hostCachePath);
+    if ((*env)->ExceptionCheck(env)) return 0;
+    bool haveCacheFile = hostCacheFormatPath(cacheFile, sizeof(cacheFile), cacheDirectory, ".vk-api-version");
+    free(cacheDirectory);
+    if (haveCacheFile) {
+        FILE* file = fopen(cacheFile, "rb");
+        if (file) {
+            char value[32];
+            long cachedVersion = fgets(value, sizeof(value), file) ? strtol(value, NULL, 10) : 0;
+            fclose(file);
+            if (cachedVersion > 0 && cachedVersion <= INT_MAX) return (jint)cachedVersion;
+        }
+    }
+
+    VkResult result;
+    VkInstance instance = VK_NULL_HANDLE;
+
+    void* libvulkan = dlopen(LIBVULKAN_PATH, RTLD_NOW | RTLD_LOCAL);
+    if (!libvulkan) goto done;
+
+    PFN_vkCreateInstance vkCreateInstance = dlsym(libvulkan, "vkCreateInstance");
+    PFN_vkDestroyInstance vkDestroyInstance = dlsym(libvulkan, "vkDestroyInstance");
+    PFN_vkEnumeratePhysicalDevices vkEnumeratePhysicalDevices = dlsym(libvulkan, "vkEnumeratePhysicalDevices");
+    PFN_vkGetPhysicalDeviceProperties vkGetPhysicalDeviceProperties = dlsym(libvulkan, "vkGetPhysicalDeviceProperties");
+    PFN_vkGetPhysicalDeviceFeatures vkGetPhysicalDeviceFeatures = dlsym(libvulkan, "vkGetPhysicalDeviceFeatures");
+    if (!vkCreateInstance || !vkDestroyInstance || !vkEnumeratePhysicalDevices ||
+            !vkGetPhysicalDeviceProperties || !vkGetPhysicalDeviceFeatures) goto done;
+
+    VkInstanceCreateInfo createInfo = {0};
+    createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+
+    result = vkCreateInstance(&createInfo, NULL, &instance);
+    if (result != VK_SUCCESS) goto done;
+
+    uint32_t deviceCount = 1;
+    VkPhysicalDevice physicalDevice;
+    result = vkEnumeratePhysicalDevices(instance, &deviceCount, &physicalDevice);
+    if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || deviceCount == 0) goto done;
+
+    VkPhysicalDeviceProperties properties = {0};
+    vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+
+    version = properties.apiVersion;
+    if (version >= VK_MAKE_VERSION(1, 3, 0)) {
+        VkPhysicalDeviceFeatures features = {0};
+        vkGetPhysicalDeviceFeatures(physicalDevice, &features);
+        VkPhysicalDeviceFeatures requiredFeatures = {VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_FALSE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_FALSE, VK_TRUE, VK_TRUE, VK_FALSE, VK_FALSE, VK_TRUE, VK_TRUE, VK_TRUE, VK_FALSE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_FALSE, VK_TRUE, VK_TRUE};
+
+        for (int offset = 0; offset < sizeof(VkPhysicalDeviceFeatures); offset += sizeof(VkBool32)) {
+            VkBool32 srcValue = *(VkBool32*)(((char*)&features) + offset);
+            VkBool32 dstValue = *(VkBool32*)(((char*)&requiredFeatures) + offset);
+
+            if (srcValue != dstValue) {
+                version = VK_MAKE_VERSION(1, 2, 0);
+                break;
+            }
+        }
+    }
+
+    if (haveCacheFile && version > 0) {
+        char value[32];
+        int length = snprintf(value, sizeof(value), "%d", version);
+        if (length > 0 && (size_t)length < sizeof(value)) filePutContents(cacheFile, value, (size_t)length);
+    }
+
+done:
+    if (instance) vkDestroyInstance(instance, NULL);
+    if (libvulkan) dlclose(libvulkan);
+    return version;
+}
+
+JNIEXPORT void JNICALL
+Java_com_winlator_core_GPUHelper_setGlobalEGLContext(JNIEnv *env, jclass obj) {
+    globalEGLContext = eglGetCurrentContext();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_winlator_core_GPUHelper_createOffscreenEGLContext(JNIEnv *env, jclass obj,
+                                                           jboolean sharedContext) {
+    static const EGLint confAttribList[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_NONE,
+    };
+    static const EGLint ctxAttribList[] = {
+        EGL_CONTEXT_CLIENT_VERSION, 3,
+        EGL_NONE
+    };
+    EGLBoolean success;
+
+    EGLDisplay eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (!eglDisplay) return 0;
+
+    EGLint major, minor;
+    success = eglInitialize(eglDisplay, &major, &minor);
+    if (!success) return 0;
+
+    int numConfigs;
+    EGLConfig eglConfig;
+    success = eglChooseConfig(eglDisplay, confAttribList, &eglConfig, 1, &numConfigs);
+    if (!success || numConfigs != 1) return 0;
+
+    EGLContext eglContext = eglCreateContext(eglDisplay, eglConfig, sharedContext ? globalEGLContext : NULL, ctxAttribList);
+
+    eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, eglContext);
+    return (jlong)eglContext;
+}
+
+JNIEXPORT void JNICALL
+Java_com_winlator_core_GPUHelper_destroyOffscreenEGLContext(JNIEnv *env, jclass obj,
+                                                            jlong contextPtr) {
+    if (contextPtr == 0) return;
+    EGLDisplay eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(eglDisplay, (EGLContext)contextPtr);
+}

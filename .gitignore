@@ -1,0 +1,42 @@
+# ---- 游戏载荷（版权原因不入库，仅保留说明） ----
+/payload/*
+!/payload/README.md
+
+# ---- 本机环境 ----
+local.properties
+/keystore/
+*.keystore
+*.jks
+/keystore.properties
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+/artifacts/
+__pycache__/
+
+# ---- Gradle / Android 构建产物 ----
+.gradle/
+build/
+/app/.gradle/
+/app/build/
+/app/app/build/
+/app/local.properties
+/app/captures/
+*.apk
+*.aab
+*.idsig
+output/
+/release/
+
+# ---- IDE ----
+.idea/
+*.iml
+/app/.idea/
+
+# ---- 临时 ----
+*.log
+*.tmp
+*.bak
+/tmp/

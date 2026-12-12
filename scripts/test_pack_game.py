@@ -1,0 +1,256 @@
+"""Host-only tests: python -B -m unittest discover -s scripts -p test_pack_game.py -v"""
+
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+
+
+SCRIPT = Path(__file__).with_name("pack-game.py")
+SPEC = importlib.util.spec_from_file_location("pack_game", SCRIPT)
+packer = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = packer
+SPEC.loader.exec_module(packer)
+
+
+def png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def png_bytes():
+    return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+            + png_chunk(b"IDAT", zlib.compress(b"\0\xff\0\0\xff")) + png_chunk(b"IEND", b""))
+
+
+def executable_bytes():
+    data = bytearray(64 + 24 + 224 + 40)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 64)
+    struct.pack_into("<4sHHIIIHHH", data, 64, b"PE\0\0", 0x14c, 1, 0, 0, 0, 224, 2, 0x10b)
+    return data
+
+
+class PackGameTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.root = self.temp / "Input Game"
+        self.game = self.root / "D" / "游戏 Files"
+        self.game.mkdir(parents=True)
+        self.exe = self.game / "Game.EXE"
+        self.exe.write_bytes(executable_bytes())
+        (self.game / ".game-data").write_bytes(b"Game data\0")
+        (self.root / "C").mkdir()
+        (self.root / "C" / "override.ini").write_bytes(b"overlay")
+        (self.root / "icon.png").write_bytes(png_bytes())
+        self.config = {
+            "schemaVersion": 1,
+            "app": {"id": "com.winlator", "name": ' @游戏 <& "test" \\ it\'s ', "icon": "ICON.PNG",
+                    "versionCode": 1, "versionName": "1.0"},
+            "launch": {"exe": r"d:\游戏 Files\game.exe"},
+            "runtime": {"profile": "wined3d-gladio", "screenSize": "1024x768"},
+        }
+        self.write_config()
+
+    def write_config(self):
+        (self.root / "pack.json").write_text(json.dumps(self.config), encoding="utf-8")
+
+    def test_deterministic_stage_and_manifest(self):
+        first, second = self.temp / "first", self.temp / "second"
+        pack = packer.validate_pack(self.root)
+        one = packer.stage_pack(pack, first)
+        two = packer.stage_pack(pack, second)
+        self.assertEqual(one, two)
+        self.assertEqual(one["launch"], {"exe": "D:/游戏 Files/Game.EXE", "cwd": "D:/游戏 Files", "args": []})
+        paths = [str(p.relative_to(first)) for p in first.rglob("*") if p.is_file()]
+        for path in paths:
+            self.assertEqual((first / path).read_bytes(), (second / path).read_bytes(), path)
+        self.assertEqual([item["path"] for item in one["files"]],
+                         ["C/override.ini", "D/游戏 Files/.game-data", "D/游戏 Files/Game.EXE"])
+        for item in one["files"]:
+            payload = (first / "assets" / "packaged" / "blobs" / item["sha256"]).read_bytes()
+            self.assertEqual(payload, (self.root / item["path"]).read_bytes())
+            self.assertEqual(item["size"], len(payload))
+            self.assertEqual(item["sha256"], hashlib.sha256(payload).hexdigest())
+        label = ET.parse(first / "res" / "values" / "pack_branding.xml").getroot().find("string")
+        self.assertEqual(label.text, '" @游戏 <& \\"test\\" \\\\ it\'s "')
+        self.assertEqual((first / "res" / "drawable-nodpi" / "pack_app_icon.png").read_bytes(), png_bytes())
+
+    def test_identity_stable_across_version_and_content(self):
+        pack_id = packer.validate_pack(self.root).metadata["packId"]
+        self.config["app"].update(versionCode=7, versionName="7")
+        self.config["launch"]["exe"] = "D:/游戏 Files/Game.EXE"
+        self.write_config()
+        self.exe.write_bytes(executable_bytes() + b"trailing data")
+        self.assertEqual(packer.validate_pack(self.root).metadata["packId"], pack_id)
+        self.config["packId"] = "example.release-1"
+        self.write_config()
+        self.assertEqual(packer.validate_pack(self.root).metadata["packId"], "example.release-1")
+
+    def test_icon_is_optional_and_neutral_fallback_is_staged(self):
+        del self.config['app']['icon']
+        self.write_config()
+        pack = packer.validate_pack(self.root)
+        self.assertIsNone(pack.icon)
+        generated = self.temp / 'auto-icon'
+        manifest = packer.stage_pack(pack, generated)
+        self.assertEqual(manifest['app']['icon'], '@default')
+        self.assertEqual((generated / 'res/drawable-nodpi/pack_app_icon.png').read_bytes(), packer.pe_icon.default_icon())
+
+    def test_presentation_flip_is_opt_in_boolean(self):
+        for value in (True, False):
+            self.config['runtime']['presentFlipInvert'] = value
+            self.write_config()
+            self.assertIs(packer.validate_pack(self.root).metadata['runtime']['presentFlipInvert'], value)
+        for invalid in (1, 'true', None):
+            self.config['runtime']['presentFlipInvert'] = invalid
+            self.write_config()
+            with self.assertRaisesRegex(packer.PackError, 'presentFlipInvert'):
+                packer.validate_pack(self.root)
+
+    def test_bad_launch_paths(self):
+        for value in ("D:/../Game.exe", "D:/a/../Game.exe", "D:/./Game.exe", "D://Game.exe",
+                      "D:Game.exe", "E:/Game.exe", "'D:/Game.exe'", "D:/a&b/Game.exe", "D:/x\u202e/Game.exe",
+                      "D:/x\n/Game.exe", "D:/Game.exe:alternate", "D:/missing.exe", "D:/游戏 Files/.game-data"):
+            with self.subTest(value=value):
+                self.config["launch"]["exe"] = value
+                self.write_config()
+                with self.assertRaises(packer.PackError):
+                    packer.validate_pack(self.root)
+
+    def test_args_id_and_versions_fail_closed(self):
+        for obj, key, value in (("launch", "args", ["foo"]), ("launch", "args", ""), ("launch", "args", None),
+                                ("app", "id", "org.example.game"), ("app", "versionCode", True),
+                                ("app", "versionCode", 2100000001), ("runtime", "screenSize", "9999x2"),
+                                ("runtime", "screenSize", "0x12"), ("runtime", "profile", "other")):
+            with self.subTest(value=value):
+                old = self.config[obj].get(key)
+                self.config[obj][key] = value
+                self.write_config()
+                with self.assertRaises(packer.PackError):
+                    packer.validate_pack(self.root)
+                if old is None:
+                    del self.config[obj][key]
+                else:
+                    self.config[obj][key] = old
+        self.config["packId"] = "../nope"
+        self.write_config()
+        with self.assertRaisesRegex(packer.PackError, "packId"):
+            packer.validate_pack(self.root)
+
+    def test_cwd_and_c_windows_overlay(self):
+        self.config["launch"]["cwd"] = "c:\\"
+        self.write_config()
+        self.assertEqual(packer.validate_pack(self.root).metadata["launch"]["cwd"], "C:/")
+        (self.root / "D" / "empty").mkdir()
+        self.config["launch"]["cwd"] = "D:/empty"
+        self.write_config()
+        with self.assertRaisesRegex(packer.PackError, "launch.cwd"):
+            packer.validate_pack(self.root)
+        (self.root / "C" / "WiNdOwS").mkdir()
+        with self.assertRaisesRegex(packer.PackError, "C/windows"):
+            packer.validate_pack(self.root)
+
+    def test_windows_names_and_case_collisions(self):
+        for name in ("NUL.txt", "COM¹", "AUX .ini", "bad?", "bad.", "bad ", "..", "foo:" + "bar", "foo\r"):
+            with self.subTest(name=name), self.assertRaises(packer.PackError):
+                packer.name_check(name, "test")
+        (self.game / "Straße.txt").touch()
+        (self.game / "STRASSE.txt").touch()
+        if len(list(self.game.glob("*.txt"))) != 2:
+            self.skipTest("filesystem aliases the two candidate paths")
+        with self.assertRaisesRegex(packer.PackError, "collision"):
+            packer.validate_pack(self.root)
+
+    def test_symlink_rejected(self):
+        try:
+            (self.game / "link.txt").symlink_to(self.temp / "outside.txt")
+        except OSError as exc:
+            self.skipTest(f"cannot create symlink: {exc}")
+        with self.assertRaisesRegex(packer.PackError, "symbolic link"):
+            packer.validate_pack(self.root)
+
+    def test_pe_must_be_an_executable_and_icon_a_png(self):
+        self.exe.write_bytes(b"MZ" + b"\0" * 128)
+        with self.assertRaisesRegex(packer.PackError, "invalid PE header"):
+            packer.validate_pack(self.root)
+        dll = executable_bytes()
+        struct.pack_into("<H", dll, 64 + 22, 0x2002)
+        self.exe.write_bytes(dll)
+        with self.assertRaisesRegex(packer.PackError, "not a DLL"):
+            packer.validate_pack(self.root)
+        self.exe.write_bytes(executable_bytes())
+        (self.root / "icon.png").write_bytes(png_bytes()[:-1])
+        with self.assertRaisesRegex(packer.PackError, "valid PNG"):
+            packer.validate_pack(self.root)
+
+    def test_validate_mode_never_runs_gradle_or_writes(self):
+        run = subprocess.run([sys.executable, str(SCRIPT), str(self.root), "--validate-only"],
+                             cwd=self.temp, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("Valid pack", run.stdout)
+        self.assertEqual(list(self.temp.iterdir()), [self.root])
+        output = self.temp / "existing.apk"
+        output.write_bytes(b"keep")
+        with patch.object(packer, "build_pack") as build:
+            self.assertEqual(packer.main([str(self.root), "--output", str(output)]), 1)
+            build.assert_not_called()
+        self.assertEqual(output.read_bytes(), b"keep")
+
+    def test_explicit_variant_output_with_mock_gradle(self):
+        output = self.temp / "requested.apk"
+        repo = self.temp / "repo"
+        artifacts = repo / "app" / "app" / "build" / "outputs" / "apk" / "debug"
+        pack = packer.validate_pack(self.root)
+        launcher = repo / 'scripts/pack-smoke/pack-launch.exe'
+        launcher.parent.mkdir(parents=True)
+        launcher.write_bytes((Path(__file__).parent / 'pack-smoke/pack-launch.exe').read_bytes())
+
+        def fake_gradle(command, *, cwd, check):
+            self.assertEqual(command[1], ":app:assembleDebug")
+            self.assertEqual(command[3], "-PgamePackVariant=debug")
+            self.assertTrue(check)
+            generated = cwd / command[2].split("=", 1)[1]
+            self.assertTrue(generated.is_relative_to(cwd / "app" / "build" / "generated"))
+            artifacts.mkdir(parents=True, exist_ok=True)
+            apk = artifacts / "app-debug.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                for path in (generated / "assets").rglob("*"):
+                    if path.is_file():
+                        archive.write(path, path.relative_to(generated).as_posix())
+            (artifacts / "output-metadata.json").write_text(json.dumps({
+                "applicationId": "com.winlator", "variantName": "debug", "elements": [
+                    {"versionCode": 1, "versionName": "1.0", "outputFile": apk.name}]}), encoding="utf-8")
+
+        with patch.object(packer.subprocess, "run", side_effect=fake_gradle) as gradle:
+            packer.build_pack(repo, pack, "debug", output)
+            gradle.assert_called_once()
+        self.assertTrue(zipfile.is_zipfile(output))
+        self.assertEqual(output.read_bytes(), (artifacts / "app-debug.apk").read_bytes())
+        self.assertFalse(list((repo / "app" / "app" / "build" / "generated" / "pack-game").iterdir()))
+
+    def test_corrupt_apk_payload_fails_hash_verification(self):
+        generated = self.temp / "generated"
+        document = packer.stage_pack(packer.validate_pack(self.root), generated)
+        apk = self.temp / "broken.apk"
+        with zipfile.ZipFile(apk, "w") as archive:
+            manifest = "assets/packaged/pack.json"
+            archive.write(generated / manifest, manifest)
+            entry = next(item for item in document["files"] if item["path"] == "C/override.ini")
+            archive.writestr("assets/packaged/blobs/" + entry["sha256"], b"corrupt")
+        with self.assertRaisesRegex(packer.PackError, "bytes do not match"):
+            packer.verify_apk(apk, generated, document)
+
+
+if __name__ == "__main__":
+    unittest.main()

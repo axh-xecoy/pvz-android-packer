@@ -1,0 +1,87 @@
+# 通用 Windows 游戏离线 APK 打包器
+
+工具：`scripts/pack-game.py`。按现有仓库的 Android SDK/NDK 配置，使用 Python 3.10+ 和 Gradle 支持的 JDK（本机已验证 JDK 21）。路径可以包含空格；以当前仓库的实际路径为准。
+
+## 准备输入
+
+```text
+my-pack/
+├── pack.json
+├── icon.png
+├── D/
+│   └── Game Folder/
+│       └── Game.exe
+└── C/
+    └── ProgramData/
+        └── Game/
+            └── settings.ini
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "packId": "my-game",
+  "app": {
+    "id": "com.winlator",
+    "name": "我的游戏",
+    "icon": "icon.png",
+    "versionCode": 1,
+    "versionName": "1.0"
+  },
+  "launch": {
+    "exe": "D:/Game Folder/Game.exe",
+    "args": []
+  },
+  "runtime": {
+    "profile": "wined3d-gladio",
+    "screenSize": "1080x600"
+  }
+}
+```
+
+- `D/` 是完整 D 盘内容，`C/` 只补充实际 Wine 前缀里的文件，两者都可选；EXE 至少出现在一个盘里。C 盘 `windows` 目录首版禁止。无需 `main.pak`。
+- `app.icon` 可省略：从 `launch.exe` 的首个可用图标组提取最大分辨率图标，不会执行 EXE；无可用图标则使用中性默认图标。指定项目内 PNG 时始终优先使用它。若 EXE 只有 Windows 位图格式图标，自动转换需要 `python -m pip install Pillow`；内嵌 PNG 和无图标回退不需要该依赖。
+- 省略 `launch.cwd` 默认使用 EXE 所在目录。显式指定时必须是载荷中实际存在的目录；`args` 首版省略或留空。
+- 建议在首次发布前设置稳定的 `packId`，后续重命名游戏或 EXE 时保持此值不变。未提供时由应用名、ID 和入口路径派生，并不随版本或内容改变。
+- 从干净安装导出游戏目录，不放私人存档。工具拒绝非普通文件、符号链接、Windows 名称/大小写冲突和目录逃逸。它不运行 Windows 安装器。
+
+## 生成 APK
+
+```powershell
+python scripts/pack-game.py 'D:\my-pack' --validate-only
+python scripts/pack-game.py 'D:\my-pack' --variant debug --output 'D:\out\my-game-test.apk'
+```
+
+输出目录需存在，输出必须是新文件。工具**不会安装 APK**。新增 C/D 文件只进入本次 APK 的生成目录；不会改动运行时源码目录。APK 内按内容 SHA-256 存放 ASCII 名称的资产，清单保留真实 Windows 路径；生成后重新核对 APK 内清单和每一份数据。
+
+打包器默认 `debug`，使用 Android 调试签名。`--variant release` 与关卡构建器使用同一组签名变量：`KEYSTORE_PATH`、`KEYSTORE_PASS`、`KEY_ALIAS`、`KEY_PASS`。可复制仓库的 [.env.example](../.env.example) 为 `.env`，也可在 CI 直接注入环境变量，或用 `--signing-env` 指定独立文件。环境变量优先于同名文件值；文件内相对证书路径以该文件所在目录为准。旧 `GAME_PACK_*` 仍可作为另一整组变量使用。请保管自己的私钥，不要提交 `.env` 或密钥库。原始 Gradle 构建不再内置旧签名；若要更新已有安装，必须使用与原安装一致的证书。
+
+**不要安装到已有同包名稳定版的手机上做首版测试。** 默认构建只接受 `com.winlator`；即使名称、图标不同，也不构成第二个 Android 安装身份。要并存安装，请使用下面的自定义 ID 流程。
+
+## 验证
+
+`python -B -m unittest discover -s scripts -p test_pack_game.py -v` 验证输入、资源 staging、构建参数和成品核对。`scripts/pack-smoke/make-demo.py` 可生成无第三方游戏文件的 PE32 示例（D 盘带中文及空格路径、C 盘载荷、独立 C 盘工作目录）；运行后预期显示 `PACK_SMOKE_OK`。实际游戏兼容性须逐游戏测试；构建与验签通过不等于真机启动通过。
+
+已验证示例 Debug APK 的品牌、版本、启动 Activity、内容哈希和与遗留 PvZ 构建的签名隔离；Release 用一次性测试密钥完成构建和验签。不传打包参数的普通 Debug 构建不包含示例载荷，默认调试签名；显式传入完整签名环境变量时也可使用指定密钥。同包名的通用包仅做了宿主构建验收；真机运行测试用独立 ID，未覆盖稳定版。
+
+自定义 ID 迁移的前置工具：`scripts/audit-runtime-paths.py` 可扫描目录或最终 APK 里的 ELF、配置和归档链接；Gladio/Vortek 的客户端源码已支持由 Android 传入 socket 路径，并分别通过宿主边界测试。默认 APK 保留原运行时归档；自定义 ID 使用下面的重定位归档，不依赖这些独立构建的客户端。
+
+第二阶段的可独立复测产物：`scripts/build-gladio-native.ps1 -Portable -Output <新路径>` 和 `scripts/build-vortek-native.ps1 -Output <新路径>` 生成要求显式 socket 环境变量、以 `$ORIGIN` 搜索依赖的 ARM64 guest 客户端；不是替换完整 rootfs 的工具。Android 宿主 Vulkan 查询、纹理解码、调试转储的缓存来自 `Context.getCacheDir()`。`scripts/prepare-runtime-configs.py` 只抽查并生成 7 个已知文本配置模板（Fontconfig、Pulse、ALSA、X11 Compose、ICD），未改原归档、不改二进制，运行时接入尚未完成。配置原路径复原 SHA-256 全一致，替换为 `com.xecoy.pvzhe` 用户 10 的目录也通过。
+
+## 自定义安装 ID（当前支持范围）
+
+`stage-runtime-relocation.py` 针对八个锁定 SHA-256 的现有归档生成候选包，不修改原文件。`com.xecoy.pvzhe` 实验方案把共同的旧 rootfs 前缀改写为同等字节宽度的应用私有别名；APK 在主用户下自行创建指向自己的 `files/rootfs` 的相对软链接。这样 `PT_INTERP`、`RUNPATH` 和二进制内路径的位置保持不变。`ld.so.cache` 的字符串位置也保持不变，但其排序与加载行为、Wine/XCB 实际调用仍必须真机验证。自定义 ID 必须显式传入 `--runtime-candidate`，支持 Debug 及使用自己的密钥签名的 Release；普通构建不接受这些 ID，Java/JNI 命名空间不动。包名须满足 Android 标识符格式且能放入固定宽度（至多 23 个 ASCII 字符）；当前实现只支持主用户。生成和核验归档需要在 PATH 中有 `zstd`。
+
+```powershell
+python scripts/stage-runtime-relocation.py app/app/src/main/assets artifacts/packager-relocation/xecoy-candidate --application-id com.xecoy.pvzhe
+# 先把打包输入中的 app.id 设为 com.xecoy.pvzhe，再生成全新的输出文件。
+python scripts/pack-game.py 'D:\my-pack' --runtime-candidate artifacts/packager-relocation/xecoy-candidate --output 'D:\out\my-game-debug.apk'
+# Release 用自己的 .env 或签名环境变量；后续更新使用同一密钥。
+python scripts/pack-game.py 'D:\my-pack' --runtime-candidate artifacts/packager-relocation/xecoy-candidate --variant release --output 'D:\out\my-game-release.apk'
+```
+
+实验打包会在本次构建的快照上重新比对完整资产树：71 个文件中非迁移资产必须逐字节相同；8 个迁移归档的 3861 个成员逐项检查顺序、类型、权限、链接及内容。仅预定的同宽前缀变更可通过，不能靠提交一份自报哈希的清单夹带其他文件。实验 APK 源归档和最终 APK 已过哈希、签名及旧包私有路径扫描；扫描允许预先记录的第三方 `com.termux` 和 `com.intel.vtune` 字符串，不能据此证明这些路径绝不会被用到。遗留 PvZ Debug 也重新构建成功。PLC110 真机已验证隔离安装、私有 rootfs 别名、载荷部署、Wine 服务启动和 X11 窗口。应用私有目录的两个路径是绑定挂载，必要时按设备号和 inode 验证；文件部署用 `renameat2(RENAME_NOREPLACE)`，因为此设备禁止应用创建硬链接。通用模式现在用可从源码复编的 PE32 helper 在 Wine 中调用 `CreateProcessW`，不再把中文游戏路径交给旧 winhandler。PLC110 上中文 D 盘 EXE、C 盘工作目录、载荷写入、重新启动与 v1→v2 升级均通过；升级后未修改的出厂文件更新，修改过的配置和未追踪存档仍在。同机两个应用 UID 不同，原 `com.winlator` 的安装更新时间保持不变。升级验收从已经建立的实验前缀复测。随后在不存在的第二个 ID `com.xecoy.packprobe` 上完整首次安装，由该 APK 自建 rootfs 和容器；WGL 确认 `GL_VENDOR=ARM`、`GL_RENDERER=Gladio`，像素回读与 `SwapBuffers` 通过，并拍到橙色三角形和蓝色背景。`com.xecoy.pvzhe` 上也通过了同一 WGL 探针。另以两份不同 `packId` 的探针覆装实验 APK：DDraw7 HAL 对新容器返回 `DDRAW7_HAL_OK`（120 次 DrawPrimitive/Blt），但抓取的画面未呈现三角形，不能认定 3D 显示已验收；日志另有 Box64 查找原生 `libEGL.so.1` 的警告。WinMM 探针在另一新容器收到 `WHDR_DONE` 并写出标记，Android 音频历史记录也确认该应用 UID 的 AudioTrack 启动、路由、停止，未进行人工听测。创建两个新容器后，原演示容器的测试存档仍在。
+
+真实游戏验证：以本机 PvZ 3.20.1 原 EXE、`main.pak`、DLL 和字体制作 `com.xecoy.packprobe` 测试包，在 PLC110 上已加载到游戏的「玩家守则」界面。该游戏在这个通用配置下需要在 `pack.json` 设置 `runtime.presentFlipInvert: true`，仅修正当前包的画面上下方向，不换图形驱动、不影响默认包。APK 更新后会重置上一个包版本的启动失败计数，存档和容器保持不变。随后在独立测试包中通过触摸及 Android 按键输入建立 `Packsmoke` 档案，进入冒险第 1 章 1-1，实际画面正常。重启测试包后，私有 Wine C 盘的 `users.dat` SHA-256 未变，并回到有既有档案的主菜单；没有验证整关通关或关卡中途进度恢复。Debug APK 在 PLC110 上仍会显示系统的 16 KB 对齐兼容提醒：稳定 APK 和这份测试 APK 都含同一组 24 个 4 KB PT_LOAD 对齐的 Android 宿主库，不能把弹窗当成新包名迁移故障，也不能把 Debug 能运行当作已支持全部 16 KB 设备。使用一次性测试密钥签名的非调试 Release（`com.xecoy.pvzrelease`）也完成了 PLC110 首次安装和启动，进入游戏「新用户」界面，没有继承其它包的档案；应用内创建独立角色并进入冒险 1-1，未显示 Debug 的系统提示。PLC110 的内核页大小是 4096 字节，未卸载其它包验证，也不将此结果外推到真正 16 KB 内核设备。一次性签名仅用于验收，不可当正式签名长期使用。稳定版 APK 前后只读 SHA-256 均与留档一致，未访问其存档。
+
+有 ARM64 设备后，可用 `scripts/pack-smoke/verify-device.py --serial <ADB序列号> --aapt2 <AAPT2路径> --apksigner <apksigner路径> --v1 artifacts/packager-relocation/xecoy-upgrade-v1-experimental.apk --v2 artifacts/packager-relocation/xecoy-upgrade-v2-experimental.apk --evidence artifacts/packager-relocation/device-smoke` 复测。脚本先校验两包 ID、版本和 packId，要求主 ABI 是 ARM64，且实验包尚未安装；只对实验 ID 进行安装和覆盖升级。三个阶段都要求 Windows EXE 写出新的 marker；升级后应更新未改过的出厂文件，保留改过的配置和额外存档。证据目录必须不存在；脚本不会卸载任何包，也不会清空设备日志。

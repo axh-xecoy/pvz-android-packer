@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "game": {
+    "exe": "PlantsVsZombies.exe",
+    "assetFallback": "pvzhe/game"
+  },
+  "container": {
+    "containerName": "pvz",
+    "forceFullscreen": true,
+    "screenSize": "1024x768",
+    "graphicsDriver": "vortek,gladio",
+    "dxWrapper": "dxvk",
+    "audioDriver": "alsa",
+    "box64Preset": "PERFORMANCE",
+    "envVars": "WINEESYNC=1",
+    "winComponents": "direct3d=1,directsound=1,directmusic=0,directshow=0,directplay=0,xaudio=1,vcrun2005=0,vcrun2010=1,wmdecoder=0"
+  },
+  "deviceOverrides": [
+    { "match": { "gpu": "adreno" }, "container": { "graphicsDriver": "turnip,gladio" } },
+    { "match": { "gpu": "mali"   }, "container": { "graphicsDriver": "vortek,gladio" } },
+    { "match": { "gpu": "powervr" }, "container": { "graphicsDriver": "vortek,gladio" } }
+  ],
+  "fallbackLadder": [
+    { "dxWrapper": "dxvk",       "box64Preset": "PERFORMANCE",  "screenSize": "1024x768" },
+    { "dxWrapper": "dxvk",       "box64Preset": "INTERMEDIATE", "screenSize": "1024x768" },
+    { "dxWrapper": "wined3d",    "box64Preset": "STABILITY",    "screenSize": "1024x768" },
+    { "dxWrapper": "cnc-ddraw",  "box64Preset": "STABILITY" }
+  ]
+}

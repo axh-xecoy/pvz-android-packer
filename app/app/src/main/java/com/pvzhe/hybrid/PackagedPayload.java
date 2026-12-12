@@ -1,0 +1,593 @@
+package com.pvzhe.hybrid;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.util.JsonReader;
+import android.util.JsonToken;
+import android.util.Log;
+
+import com.winlator.xenvironment.RootFS;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Validated Phase 1 payload and conservative, private C:/D: deployment. */
+final class PackagedPayload {
+    static final String ASSET_DIR = "packaged";
+    private static final String MANIFEST = "pack.json";
+    private static final String TAG = "PackagedPayload";
+    private static final String STATE_NAME = "installed.json";
+    private static final int MAX_MANIFEST = 16 * 1024 * 1024;
+    private static final int MAX_STATE = 2 * MAX_MANIFEST;
+
+    final String packId;
+    final String appId;
+    final String exe;
+    final String cwd;
+    final String screenSize;
+    final boolean presentFlipInvert;
+    private final String manifestSha256;
+    private final List<Entry> files;
+
+    static boolean exists(Context context) {
+        try {
+            String[] names = context.getAssets().list(ASSET_DIR);
+            if (names != null) {
+                for (String name : names) if (MANIFEST.equals(name)) return true;
+            }
+            return false;
+        } catch (IOException e) {
+            // An unreadable packaged asset directory must not silently select the PvZ mode.
+            throw new IllegalStateException("无法检查 APK 载荷", e);
+        }
+    }
+
+    static PackagedPayload load(Context context) throws IOException {
+        try (InputStream in = context.getAssets().open(ASSET_DIR + "/" + MANIFEST)) {
+            String text = readText(in, MAX_MANIFEST);
+            PackagedPayload payload = new PackagedPayload(parseJson(text), hex(newDigest().digest(text.getBytes(StandardCharsets.UTF_8))));
+            require(context.getPackageName().equals(payload.appId), "APK 载荷的应用 ID 与安装 ID 不符");
+            return payload;
+        } catch (JSONException e) {
+            throw new IOException("APK 载荷清单无效: " + e.getMessage(), e);
+        }
+    }
+
+    private PackagedPayload(JSONObject manifest, String manifestSha256) throws JSONException, IOException {
+        this.manifestSha256 = manifestSha256;
+        require(integer(manifest, "schemaVersion") == 1, "不支持的 schemaVersion");
+        packId = string(manifest, "packId");
+        require(packId.matches("[a-z0-9][a-z0-9._-]{0,95}"), "非法 packId");
+        JSONObject app = manifest.getJSONObject("app");
+        appId = string(app, "id");
+        for (String field : new String[]{"id", "name", "icon", "versionName"}) {
+            require(!string(app, field).trim().isEmpty(), "app." + field + " 为空");
+        }
+        long version = integer(app, "versionCode");
+        require(version >= 1 && version <= 2100000000, "非法 app.versionCode");
+
+        JSONObject runtime = manifest.has("runtime") ? manifest.getJSONObject("runtime") : new JSONObject();
+        require(!runtime.has("profile") || "wined3d-gladio".equals(string(runtime, "profile")),
+                "不支持的 runtime.profile");
+        Object flip = runtime.opt("presentFlipInvert");
+        require(flip == null || flip instanceof Boolean, "非法 runtime.presentFlipInvert");
+        presentFlipInvert = Boolean.TRUE.equals(flip);
+        screenSize = runtime.has("screenSize") ? string(runtime, "screenSize") : "1080x600";
+        require(screenSize.matches("[1-9][0-9]{0,3}x[1-9][0-9]{0,3}"), "非法 runtime.screenSize");
+        String[] pixels = screenSize.split("x");
+        require(Integer.parseInt(pixels[0]) <= 8192 && Integer.parseInt(pixels[1]) <= 8192,
+                "runtime.screenSize 超出范围");
+
+        JSONObject launch = manifest.getJSONObject("launch");
+        require(launch.getJSONArray("args").length() == 0, "Phase 1 不支持 launch.args");
+        exe = launchPath(string(launch, "exe"));
+        require(fold(exe).endsWith(".exe"), "launch.exe 必须是 EXE 文件");
+        cwd = launch.has("cwd") ? launchPath(string(launch, "cwd")) : exe.substring(0, exe.lastIndexOf('/'));
+
+        files = new ArrayList<>();
+        Map<String, String> spellings = new HashMap<>();
+        Map<String, Boolean> isFile = new HashMap<>();
+        JSONArray entries = manifest.getJSONArray("files");
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject item = entries.getJSONObject(i);
+            String path = string(item, "path");
+            require(path.startsWith("C/") || path.startsWith("D/"), "非法载荷盘符: " + path);
+            String[] parts = path.split("/", -1);
+            require(!("C".equals(parts[0]) && "windows".equals(fold(parts[1]))),
+                    "Phase 1 不允许部署到 C:/windows: " + path);
+            String prefix = parts[0];
+            for (int j = 0; j < parts.length; j++) {
+                if (j > 0) {
+                    validateComponent(parts[j]);
+                    prefix += "/" + parts[j];
+                }
+                String key = fold(prefix);
+                boolean leaf = j == parts.length - 1;
+                String previous = spellings.putIfAbsent(key, prefix);
+                Boolean previousType = isFile.putIfAbsent(key, leaf);
+                require(previous == null || (previous.equals(prefix) && !previousType && !leaf),
+                        "载荷路径重复或存在大小写/文件目录冲突: " + path);
+            }
+            files.add(new Entry(path, fingerprint(item)));
+        }
+        require(exe.equals(spellings.get(fold(exe))) && Boolean.TRUE.equals(isFile.get(fold(exe))),
+                "launch.exe 未按准确大小写列入 files");
+        require(cwd.equals(spellings.get(fold(cwd))) && Boolean.FALSE.equals(isFile.get(fold(cwd))),
+                "launch.cwd 必须是载荷目录，并与载荷大小写一致");
+    }
+
+    String exeDos() { return toDos(exe); }
+    String cwdDos() { return toDos(cwd); }
+
+    private static String toDos(String path) {
+        return path.charAt(0) + ":\\" + (path.length() == 1 ? "" : path.substring(2).replace('/', '\\'));
+    }
+
+    private static String launchPath(String value) throws IOException {
+        require(value.startsWith("C:/") || value.startsWith("D:/"), "非法启动盘符: " + value);
+        if (value.length() == 3) return value.substring(0, 1);
+        String relative = value.substring(3);
+        for (String component : relative.split("/", -1)) {
+            validateComponent(component);
+            for (int i = 0; i < component.length(); i++) {
+                require("';&%!^$`()".indexOf(component.charAt(i)) < 0, "非法启动路径: " + value);
+            }
+        }
+        return value.charAt(0) + "/" + relative;
+    }
+
+    private static void validateComponent(String value) throws IOException {
+        require(!value.isEmpty() && !value.endsWith(".") && !value.endsWith(" "), "非法路径组件: " + value);
+        for (int i = 0; i < value.length();) {
+            int cp = value.codePointAt(i);
+            int type = Character.getType(cp);
+            require(type != Character.CONTROL && type != Character.FORMAT && type != Character.SURROGATE
+                            && "<>:\"/\\|?*".indexOf(cp) < 0,
+                    "非法路径组件: " + value);
+            i += Character.charCount(cp);
+        }
+        String base = value.split("\\.", 2)[0].trim();
+        require(!fold(base).matches("con|prn|aux|nul|conin\\$|conout\\$|(?:com|lpt)[1-9¹²³]"),
+                "保留的 Windows 文件名: " + value);
+    }
+
+    private static String fold(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFC).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+    }
+
+    File preparePrivateRoot(Context context) throws IOException {
+        File filesDir = context.getFilesDir().getCanonicalFile();
+        Paths paths = new Paths();
+        File packs = paths.directory(filesDir, ASSET_DIR, true);
+        File pack = paths.directory(packs, packId, true);
+        return paths.directory(pack, "D", true);
+    }
+
+    static File checkedContainerRoot(Context context, File container, int id) throws IOException {
+        Paths paths = new Paths();
+        File filesDir = context.getFilesDir().getCanonicalFile();
+        File root = paths.directory(filesDir, "rootfs", false);
+        File home = paths.directory(root, "home", false);
+        File actual = paths.directory(home, RootFS.USER + "-" + id, false);
+        // Allow aliases in the Android data path itself, but not in the private rootfs descendants.
+        require(actual.equals(container.getCanonicalFile()), "运行容器目录无效");
+        require(type(paths.child(actual, ".container")) == OsConstants.S_IFREG, "运行容器配置无效");
+        return actual;
+    }
+
+    /** The caller passes the actual container prefix, after the template and common DLLs are installed. */
+    void deploy(Context context, File d, File container, int containerId, Provisioner.Progress progress)
+            throws IOException, JSONException {
+        Paths paths = new Paths();
+        File wine = paths.directory(checkedContainerRoot(context, container, containerId), ".wine", false);
+        File c = paths.directory(wine, "drive_c", false);
+        File state = paths.child(d.getParentFile(), STATE_NAME);
+        int stateType = type(state);
+        require(stateType == 0 || stateType == OsConstants.S_IFREG, "载荷部署记录不是普通文件");
+        String previousText = "";
+        JSONObject previousFiles = new JSONObject();
+        boolean sameContainer = false;
+        if (stateType != 0) {
+            try (InputStream in = new FileInputStream(state)) {
+                previousText = readText(in, MAX_STATE);
+            }
+            JSONObject previous = parseJson(previousText);
+            require(integer(previous, "schemaVersion") == 1 && packId.equals(string(previous, "packId")),
+                    "载荷部署记录不匹配");
+            sameContainer = integer(previous, "containerId") == containerId;
+            previousFiles = previous.getJSONObject("files");
+        }
+
+        JSONObject installed = new JSONObject();
+        int processed = 0;
+        int lastPercent = 90;
+        for (Entry entry : files) {
+            File target = paths.resolve(c, d, entry.path, true);
+            JSONObject previousEntry = previousFiles.optJSONObject(entry.path);
+            Fingerprint prior = previousEntry == null ? null : fingerprint(previousEntry);
+            JSONObject oldOwner = previousEntry == null ? null : previousEntry.optJSONObject("owned");
+            Fingerprint owned = oldOwner != null && (entry.path.charAt(0) == 'D' || sameContainer)
+                    ? fingerprint(oldOwner) : null;
+
+            int kind = type(target);
+            require(kind == 0 || kind == OsConstants.S_IFREG, "载荷目标不是普通文件: " + entry.path);
+            if (kind == 0) {
+                install(context.getAssets(), entry, target, null);
+                paths.remember(target);
+                owned = entry.expected;
+            } else if (!entry.expected.same(prior)) {
+                if (owned != null && !entry.expected.same(owned) && owned.matchesFile(target)) {
+                    if (install(context.getAssets(), entry, target, owned)) {
+                        owned = entry.expected;
+                    } else {
+                        Log.w(TAG, "保留部署期间发生变化的文件: " + entry.path);
+                    }
+                } else {
+                    // Validate the declared resource even if an existing file prevents installation.
+                    verifyAsset(context.getAssets(), entry, null);
+                    if (!entry.expected.matchesFile(target)) {
+                        Log.w(TAG, "保留现有载荷冲突文件: " + entry.path);
+                    }
+                }
+            }
+            // An unchanged declaration never triggers an overwrite. Keep the last deployed hash so
+            // a future update can tell untouched payload from user-modified files on demand.
+            JSONObject record = entry.expected.toJson();
+            if (owned != null) record.put("owned", owned.toJson());
+            installed.put(entry.path, record);
+
+            if (entry.path.equals(exe)) {
+                require(entry.expected.matchesFile(target), "启动 EXE 与清单不符（保留现有文件）: " + exe);
+            }
+            int percent = 91 + (int) (8L * ++processed / files.size());
+            if (percent != lastPercent) {
+                progress.onProgress("正在部署 APK 载荷", percent);
+                lastPercent = percent;
+            }
+        }
+        File workDir = paths.resolve(c, d, cwd, false);
+        require(type(workDir) == OsConstants.S_IFDIR, "启动工作目录无效: " + cwd);
+        File windows = paths.directory(c, "windows", false);
+        try (InputStream launcher = context.getAssets().open(ASSET_DIR + "/pack-launch.exe")) {
+            writeLauncherFile(paths.child(windows, "pack-launch.exe"), launcher);
+        }
+        byte[] launchConfig = (exeDos() + '\0' + cwdDos() + '\0').getBytes(StandardCharsets.UTF_16LE);
+        require(exeDos().length() < 4096 && cwdDos().length() < 4096, "Windows 启动路径过长");
+        try (InputStream config = new java.io.ByteArrayInputStream(launchConfig)) {
+            writeLauncherFile(paths.child(windows, "pack-launch.dat"), config);
+        }
+
+        JSONObject next = new JSONObject();
+        next.put("schemaVersion", 1);
+        next.put("packId", packId);
+        next.put("manifestSha256", manifestSha256);
+        next.put("containerId", containerId);
+        next.put("files", installed);
+        String nextText = next.toString();
+        if (!nextText.equals(previousText)) {
+            File temporary = File.createTempFile(".pack-state-", ".tmp", state.getParentFile());
+            try {
+                try (FileOutputStream out = new FileOutputStream(temporary)) {
+                    out.write(nextText.getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
+                rename(temporary, state);
+            } finally {
+                cleanUp(temporary);
+            }
+        }
+    }
+
+    File hostExe(File container, File d) { return hostPath(container, d, exe); }
+    File hostCwd(File container, File d) { return hostPath(container, d, cwd); }
+
+    private static File hostPath(File container, File d, String path) {
+        File root = path.charAt(0) == 'C' ? new File(container, ".wine/drive_c") : d;
+        return path.length() == 1 ? root : new File(root, path.substring(2));
+    }
+
+    private static boolean install(AssetManager assets, Entry entry, File target, Fingerprint replaceOnly)
+            throws IOException {
+        File parent = target.getParentFile();
+        require(parent.getUsableSpace() >= entry.expected.size, "可用空间不足: " + entry.path);
+        File temporary = File.createTempFile(".pack-file-", ".tmp", parent);
+        try {
+            try (FileOutputStream out = new FileOutputStream(temporary)) {
+                verifyAsset(assets, entry, out);
+                out.getFD().sync();
+            }
+            if (replaceOnly != null) {
+                // Verification/copying can take a while. Confirm the old bytes still match before replacing.
+                if (type(target) != OsConstants.S_IFREG || !replaceOnly.matchesFile(target)) return false;
+                rename(temporary, target);
+            } else {
+                // Publish without clobbering a file created after the existence check.
+                int error = renameNoReplace(utf8Path(temporary), utf8Path(target));
+                if (error != 0) throw new IOException("无法安装载荷文件: " + entry.path,
+                        new ErrnoException("renameat2", error));
+            }
+            return true;
+        } finally {
+            cleanUp(temporary);
+        }
+    }
+
+    private static void writeLauncherFile(File target, InputStream input) throws IOException {
+        int kind = type(target);
+        require(kind == 0 || kind == OsConstants.S_IFREG, "启动器文件不是普通文件: " + target);
+        File temp = File.createTempFile(".pack-launch-", ".tmp", target.getParentFile());
+        try {
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                byte[] buf = new byte[8192];
+                for (int n; (n = input.read(buf)) != -1;) out.write(buf, 0, n);
+                out.getFD().sync();
+            }
+            rename(temp, target);
+        } finally {
+            cleanUp(temp);
+        }
+    }
+
+    static { System.loadLibrary("winlator"); }
+
+    private static native int renameNoReplace(byte[] source, byte[] target);
+
+    private static byte[] utf8Path(File path) {
+        return (path.getAbsolutePath() + '\0').getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void verifyAsset(AssetManager assets, Entry entry, OutputStream out) throws IOException {
+        try (InputStream in = assets.open(ASSET_DIR + "/blobs/" + entry.expected.hex, AssetManager.ACCESS_STREAMING)) {
+            require(entry.expected.matches(in, out), "APK 载荷大小或 SHA-256 校验失败: " + entry.path);
+        }
+    }
+
+    private static void rename(File source, File target) throws IOException {
+        try {
+            Os.rename(source.getAbsolutePath(), target.getAbsolutePath());
+        } catch (ErrnoException e) {
+            throw new IOException("无法替换载荷文件: " + target, e);
+        }
+    }
+
+    private static void cleanUp(File f) {
+        if (f.exists() && !f.delete()) Log.w(TAG, "无法清理载荷临时文件: " + f);
+    }
+
+    private static int type(File path) throws IOException {
+        try {
+            return Os.lstat(path.getAbsolutePath()).st_mode & OsConstants.S_IFMT;
+        } catch (ErrnoException e) {
+            if (e.errno == OsConstants.ENOENT) return 0;
+            throw new IOException("无法检查路径: " + path, e);
+        }
+    }
+
+    /** Refuse existing case aliases, symlink directories and file/directory mismatches. */
+    private static final class Paths {
+        private final Map<File, Map<String, String>> directories = new HashMap<>();
+
+        File resolve(File c, File d, String path, boolean leafIsFile) throws IOException {
+            File current = path.charAt(0) == 'C' ? c : d;
+            String[] parts = path.split("/");
+            for (int i = 1; i < parts.length; i++) {
+                current = leafIsFile && i == parts.length - 1
+                        ? child(current, parts[i]) : directory(current, parts[i], leafIsFile);
+            }
+            return current;
+        }
+
+        File directory(File parent, String name, boolean create) throws IOException {
+            File result = child(parent, name);
+            int kind = type(result);
+            if (kind == 0 && create) {
+                require(result.mkdir(), "无法创建私有载荷目录: " + result);
+                remember(result);
+            } else {
+                require(kind == OsConstants.S_IFDIR, "载荷目标目录无效或含符号链接: " + result);
+            }
+            return result;
+        }
+
+        File child(File parent, String name) throws IOException {
+            String existing = names(parent).get(fold(name));
+            require(existing == null || existing.equals(name), "现有文件与载荷路径大小写冲突: " + new File(parent, name));
+            return new File(parent, name);
+        }
+
+        void remember(File file) throws IOException {
+            names(file.getParentFile()).put(fold(file.getName()), file.getName());
+        }
+
+        private Map<String, String> names(File directory) throws IOException {
+            Map<String, String> index = directories.get(directory);
+            if (index != null) return index;
+            String[] list = directory.list();
+            require(list != null, "无法读取载荷目录: " + directory);
+            index = new HashMap<>();
+            for (String name : list) {
+                // Empty value marks an ambiguous spelling; unrelated collisions are not touched.
+                String key = fold(name);
+                if (index.putIfAbsent(key, name) != null) index.put(key, "");
+            }
+            directories.put(directory, index);
+            return index;
+        }
+    }
+
+    private static final class Entry {
+        final String path;
+        final Fingerprint expected;
+
+        Entry(String path, Fingerprint expected) {
+            this.path = path;
+            this.expected = expected;
+        }
+    }
+
+    private static final class Fingerprint {
+        final long size;
+        final byte[] hash;
+        final String hex;
+
+        Fingerprint(long size, String hex) {
+            this.size = size;
+            this.hex = hex;
+            hash = new byte[32];
+            for (int i = 0; i < hash.length; i++) {
+                hash[i] = (byte) Integer.parseInt(hex.substring(2 * i, 2 * i + 2), 16);
+            }
+        }
+
+        boolean same(Fingerprint other) {
+            return other != null && size == other.size && hex.equals(other.hex);
+        }
+
+        boolean matchesFile(File file) throws IOException {
+            if (file.length() != size) return false;
+            try (InputStream in = new FileInputStream(file)) {
+                return matches(in, null);
+            }
+        }
+
+        boolean matches(InputStream in, OutputStream out) throws IOException {
+            MessageDigest digest = newDigest();
+            byte[] buffer = new byte[64 * 1024];
+            long remaining = size;
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                if (n > remaining) return false;
+                remaining -= n;
+                digest.update(buffer, 0, n);
+                if (out != null) out.write(buffer, 0, n);
+            }
+            return remaining == 0 && MessageDigest.isEqual(hash, digest.digest());
+        }
+
+        JSONObject toJson() throws JSONException {
+            return new JSONObject().put("sha256", hex).put("size", size);
+        }
+    }
+
+    private static MessageDigest newDigest() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new AssertionError("SHA-256 unavailable", e);
+        }
+    }
+
+    private static String hex(byte[] bytes) {
+        char[] result = new char[bytes.length * 2];
+        final String digits = "0123456789abcdef";
+        for (int i = 0; i < bytes.length; ++i) {
+            int value = bytes[i] & 0xff;
+            result[2 * i] = digits.charAt(value >>> 4);
+            result[2 * i + 1] = digits.charAt(value & 15);
+        }
+        return new String(result);
+    }
+
+    private static Fingerprint fingerprint(JSONObject obj) throws JSONException, IOException {
+        String hash = string(obj, "sha256");
+        long size = integer(obj, "size");
+        require(hash.matches("[0-9a-fA-F]{64}") && size >= 0, "非法载荷 SHA-256 或文件大小");
+        return new Fingerprint(size, hash.toLowerCase(Locale.ROOT));
+    }
+
+    private static String string(JSONObject obj, String key) throws JSONException, IOException {
+        Object v = obj.get(key);
+        require(v instanceof String, key + " 必须是字符串");
+        return (String) v;
+    }
+
+    private static long integer(JSONObject obj, String key) throws JSONException, IOException {
+        Object v = obj.get(key);
+        require(v instanceof Integer || v instanceof Long, key + " 必须是整数");
+        return ((Number) v).longValue();
+    }
+
+    private static String readText(InputStream in, int limit) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[16 * 1024];
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            require(n <= limit - out.size(), "载荷清单或记录过大");
+            out.write(buffer, 0, n);
+        }
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(out.toByteArray())).toString();
+    }
+
+    // Android JSONObject(String) accepts some non-JSON input (including bytes after the object).
+    private static JSONObject parseJson(String text) throws IOException, JSONException {
+        try (JsonReader reader = new JsonReader(new StringReader(text))) {
+            Object value = readJsonValue(reader, 0);
+            require(value instanceof JSONObject && reader.peek() == JsonToken.END_DOCUMENT, "无效的 JSON 清单或记录");
+            return (JSONObject) value;
+        }
+    }
+
+    private static Object readJsonValue(JsonReader reader, int depth) throws IOException, JSONException {
+        require(depth <= 64, "载荷清单或记录嵌套过深");
+        switch (reader.peek()) {
+            case BEGIN_OBJECT:
+                JSONObject object = new JSONObject();
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    String name = reader.nextName();
+                    require(!object.has(name), "重复的 JSON 字段: " + name);
+                    object.put(name, readJsonValue(reader, depth + 1));
+                }
+                reader.endObject();
+                return object;
+            case BEGIN_ARRAY:
+                JSONArray array = new JSONArray();
+                reader.beginArray();
+                while (reader.hasNext()) array.put(readJsonValue(reader, depth + 1));
+                reader.endArray();
+                return array;
+            case STRING:
+                return reader.nextString();
+            case NUMBER:
+                try {
+                    return Long.valueOf(reader.nextString());
+                } catch (NumberFormatException e) {
+                    throw new IOException("Phase 1 清单只接受整数", e);
+                }
+            case BOOLEAN:
+                return reader.nextBoolean();
+            case NULL:
+                reader.nextNull();
+                return JSONObject.NULL;
+            default:
+                throw new IOException("无效的 JSON 清单或记录");
+        }
+    }
+
+    private static void require(boolean condition, String message) throws IOException {
+        if (!condition) throw new IOException(message);
+    }
+}

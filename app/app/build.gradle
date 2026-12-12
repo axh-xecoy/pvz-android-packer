@@ -1,0 +1,170 @@
+apply plugin: 'com.android.application'
+
+// Phase 1's host packer supplies a prevalidated, isolated generated source directory.
+// Plain assembleDebug/assembleRelease continues to build the legacy PvZ APK.
+def gamePackDir = providers.gradleProperty('gamePackDir').orNull
+def gamePackVariant = providers.gradleProperty('gamePackVariant').orNull
+if ((gamePackDir == null) != (gamePackVariant == null) ||
+        (gamePackDir != null && (!gamePackDir || !(gamePackVariant in ['debug', 'release'])))) {
+    throw new GradleException('Specify both -PgamePackDir and -PgamePackVariant=debug|release')
+}
+
+def packedAssets = gamePackDir == null ? null : rootProject.file(gamePackDir + '/assets')
+def experiment = packedAssets == null ? null : new File(packedAssets, 'packaged/runtime-experiment.json')
+def experimentalAppId = null
+if (experiment?.isFile()) {
+    def runtime = new groovy.json.JsonSlurper().parse(experiment, 'UTF-8')
+    def id = runtime.applicationId
+    if (!(id instanceof String) || id == 'com.winlator' || !(id ==~ /[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+/)) {
+        throw new GradleException('Invalid experimental application ID')
+    }
+    def root = '/data/data/' + id + '/'
+    def room = '/data/data/com.winlator/files/rootfs'.length() - root.length()
+    if (runtime.schemaVersion != 1 || room < 1 ||
+            runtime.expectedRuntimeAlias != root + 'r' + ('_' * (room - 1)) ||
+            !rootProject.file(gamePackDir + '/runtime-assets/rootfs.tzst').isFile()) {
+        throw new GradleException('Unsupported experimental runtime; requires a validated staged candidate')
+    }
+    experimentalAppId = runtime.applicationId
+}
+
+def canonicalSigning = [KEYSTORE: 'KEYSTORE_PATH', STORE_PASSWORD: 'KEYSTORE_PASS',
+                        KEY_ALIAS: 'KEY_ALIAS', KEY_PASSWORD: 'KEY_PASS']
+def signingNames = canonicalSigning.values().any { providers.environmentVariable(it).isPresent() } ?
+        canonicalSigning : canonicalSigning.collectEntries { setting, ignored -> [(setting): 'GAME_PACK_' + setting] }
+def packSigning = signingNames.collectEntries { setting, key ->
+    [(setting): providers.environmentVariable(key).orNull]
+}
+def hasSigning = packSigning.values().every { it != null && !it.trim().isEmpty() }
+if (gamePackVariant == 'release' && !hasSigning) {
+    def missing = signingNames.findAll { setting, key -> !packSigning[setting]?.trim() }.values()
+    throw new GradleException('Missing release signing environment variables: ' + missing.join(', '))
+}
+if (hasSigning && !rootProject.file(packSigning.KEYSTORE).isFile()) {
+    throw new GradleException('Configured Android signing keystore is not a readable file')
+}
+
+android {
+    namespace 'com.winlator'
+    compileSdk 35
+
+    defaultConfig {
+        // 注意：Winlator 的 rootfs 是「不可重定位」的——box64 的 PT_INTERP、
+        // 每个 .so 的 RUNPATH、ld.so.cache、fonts.conf 里都写死了
+        // /data/data/com.winlator/... 一旦改 applicationId，loader 和库全部找不到。
+        // 想用 com.xecoy.pvzhe，必须连 rootfs 一起重建（见 docs/05-package-name.md）。
+        applicationId = experimentalAppId ?: 'com.winlator'
+        buildConfigField 'boolean', 'EXPERIMENTAL_RUNTIME', experimentalAppId == null ? 'false' : 'true'
+        minSdkVersion 26
+        targetSdkVersion 28
+        versionCode 1
+        versionName "3.20.1"
+        manifestPlaceholders = [
+            packAppLabel: '@string/app_name',
+            packAppIcon: '@mipmap/ic_launcher',
+            packMainExported: 'true',
+        ]
+    }
+
+    signingConfigs {
+        if (hasSigning) {
+            gamePackRelease {
+                storeFile rootProject.file(packSigning.KEYSTORE)
+                storePassword packSigning.STORE_PASSWORD
+                keyAlias packSigning.KEY_ALIAS
+                keyPassword packSigning.KEY_PASSWORD
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig = gamePackVariant == null && hasSigning ? signingConfigs.gamePackRelease : signingConfigs.debug
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+        }
+        release {
+            signingConfig = hasSigning ? signingConfigs.gamePackRelease : null
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+        }
+    }
+
+    // AGP 8 起 BuildConfig 默认不生成，代码里用它取 applicationId
+    buildFeatures {
+        buildConfig true
+    }
+
+    // 游戏资源已经是压缩过的加密包，再压一遍只会拖慢构建和安装
+    aaptOptions {
+        noCompress 'pak'
+    }
+
+    lintOptions {
+        checkReleaseBuilds false
+    }
+
+    ndkVersion '24.0.8215888'
+
+    externalNativeBuild {
+        cmake {
+            version '3.22.1'
+            path 'src/main/cpp/CMakeLists.txt'
+        }
+    }
+}
+
+if (gamePackDir != null) {
+    def generated = rootProject.file(gamePackDir)
+    def assets = new File(generated, 'assets')
+    def res = new File(generated, 'res')
+    def config = new File(assets, 'packaged/pack.json')
+    if (!config.isFile() || !new File(res, 'values/pack_branding.xml').isFile() ||
+            !new File(res, 'drawable-nodpi/pack_app_icon.png').isFile()) {
+        throw new GradleException('Invalid gamePackDir; generate pack assets and resources with scripts/pack-game.py')
+    }
+    def pack = new groovy.json.JsonSlurper().parse(config, 'UTF-8')
+    if (pack.schemaVersion != 1 || pack.app?.id != (experimentalAppId ?: 'com.winlator') ||
+            !(pack.app.versionCode instanceof Integer) || pack.app.versionCode < 1 || pack.app.versionCode > 2100000000 ||
+            !(pack.app.versionName instanceof String) || pack.app.versionName.trim().isEmpty()) {
+        throw new GradleException('Invalid staged pack app ID or version (Phase 1 requires com.winlator)')
+    }
+    if (experimentalAppId != null) {
+        // Exclusively use the staged runtime; do not mix updated and legacy archives.
+        android.sourceSets.getByName('main').assets.setSrcDirs([new File(generated, 'runtime-assets')])
+        def unselected = gamePackVariant == 'release' ? 'debug' : 'release'
+        androidComponents.beforeVariants(androidComponents.selector().withBuildType(unselected)) { it.enable = false }
+    }
+    def packSources = android.sourceSets.getByName(gamePackVariant)
+    packSources.assets.srcDir(assets)
+    packSources.res.srcDir(res)
+    androidComponents {
+        onVariants(selector().withBuildType(gamePackVariant)) { variant ->
+            variant.manifestPlaceholders.put('packAppLabel', '@string/pack_app_name')
+            variant.manifestPlaceholders.put('packAppIcon', '@drawable/pack_app_icon')
+            variant.manifestPlaceholders.put('packMainExported', 'false')
+            variant.outputs.each { output ->
+                output.versionCode.set(pack.app.versionCode)
+                output.versionName.set(pack.app.versionName)
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.4.0'
+    implementation 'androidx.preference:preference:1.2.1'
+    implementation 'com.google.android.material:material:1.4.0'
+    implementation 'com.github.luben:zstd-jni:1.5.2-3@aar'
+    implementation 'org.tukaani:xz:1.7'
+    implementation 'org.apache.commons:commons-compress:1.20'
+    implementation 'androidx.lifecycle:lifecycle-process:2.5.1'
+}
