@@ -268,7 +268,14 @@ static void swapDisplayBuffers(GLContext* context, int drawableId) {
     if (framebuffer != drawFramebuffer) GLFramebuffer_bind(GL_FRAMEBUFFER, drawFramebuffer);
 
     JMethods* jmethods = &context->jmethods;
-    bool result = (*jmethods->env)->CallBooleanMethod(jmethods->env, jmethods->obj, jmethods->updateWindowContent, drawableId, currentRenderer->displaySize[0], currentRenderer->displaySize[1], JNI_TRUE);
+    // WineD3D can also end a 3D frame with a blit. Only a blit without geometry
+    // indicates the software path. A repeated swap keeps the previous orientation.
+    if (currentRenderer->frameDrewGeometry || currentRenderer->frameBlittedColor)
+        currentRenderer->lastFrameGeometry = currentRenderer->frameDrewGeometry;
+    currentRenderer->frameDrewGeometry = currentRenderer->frameBlittedColor = false;
+    bool result = (*jmethods->env)->CallBooleanMethod(jmethods->env, jmethods->obj,
+            jmethods->updateWindowContent, drawableId, currentRenderer->displaySize[0],
+            currentRenderer->displaySize[1], currentRenderer->lastFrameGeometry ? JNI_TRUE : JNI_FALSE);
     if (result) {
         GLTexture* texture = GLTexture_getBound(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, texture ? texture->id : 0);
@@ -410,6 +417,15 @@ static void* requestHandlerThread(void* param) {
                 break;
             }
             default: {
+                if (requestCode == REQUEST_CODE_GL_DRAW_ARRAYS ||
+                    requestCode == REQUEST_CODE_GL_DRAW_ARRAYS_INSTANCED ||
+                    (requestCode >= REQUEST_CODE_GL_DRAW_ELEMENTS &&
+                     requestCode <= REQUEST_CODE_GL_DRAW_ELEMENTS_INSTANCED_BASE_VERTEX) ||
+                    requestCode == REQUEST_CODE_GL_DRAW_RANGE_ELEMENTS ||
+                    requestCode == REQUEST_CODE_GL_DRAW_RANGE_ELEMENTS_BASE_VERTEX ||
+                    requestCode == REQUEST_CODE_GL_MULTI_DRAW_ELEMENTS_BASE_VERTEX) {
+                    currentRenderer->frameDrewGeometry = true;
+                }
                 if (requestCode >= REQUEST_CODE_GL_DSA_START && requestCode < REQUEST_CODE_GL_CALL_START) {
                     handleDSARequest(context, requestCode);
                     break;

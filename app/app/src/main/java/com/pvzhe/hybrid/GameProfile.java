@@ -52,6 +52,7 @@ public class GameProfile {
     public boolean force3DAcceleration = true;
     /** GLX 呈现的垂直方向修正。 */
     public boolean presentFlipInvert = false;
+    public boolean autoPresentFlip = false;
     /** 最近一次加载的配置档，供渲染层读取（同一个进程内） */
     public static GameProfile last;
     public String audioDriver = "alsa";
@@ -80,6 +81,7 @@ public class GameProfile {
             containerName = "packaged-" + payload.packId;
             screenSize = payload.screenSize;
             presentFlipInvert = payload.presentFlipInvert;
+            autoPresentFlip = payload.autoPresentFlip;
             // WineD3D + Gladio, but without the PvZ-specific registry workaround or tuning.
             force3DAcceleration = false;
             envVars = "WINEESYNC=1";

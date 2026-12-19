@@ -17,7 +17,9 @@ with tempfile.TemporaryDirectory() as tmp:
     libs = []
     for dll, symbols in [('kernel32', ['CreateFileW@28', 'ReadFile@20', 'CloseHandle@4', 'GetLastError@0',
                                        'CreateProcessW@40', 'WaitForSingleObject@8', 'GetExitCodeProcess@8', 'ExitProcess@4', 'RtlZeroMemory@8']),
-                         ('user32', ['MessageBoxW@16'])]:
+                         ('user32', ['MessageBoxW@16']),
+                         ('advapi32', ['RegCreateKeyExW@36', 'RegQueryValueExW@24', 'RegSetValueExW@24',
+                                       'RegCloseKey@4'])]:
         definition = d / (dll + '.def')
         lib = d / (dll + '.lib')
         definition.write_text(f'LIBRARY {dll}.dll\nEXPORTS\n' + '\n'.join(symbols) + '\n', encoding='ascii')

@@ -246,9 +246,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             // 由 profile 控制 GLX 画面的垂直方向修正。
             com.pvzhe.hybrid.GameProfile presentProfile = com.pvzhe.hybrid.GameProfile.last;
-            com.winlator.xserver.extensions.VortekFlipHack.setInvert(presentProfile != null
+            com.winlator.xserver.extensions.VortekFlipHack.setInvert(getIntent().getBooleanExtra(
+                    "present_flip_invert", presentProfile != null
                     ? presentProfile.presentFlipInvert
-                    : GraphicsDrivers.VORTEK.equals(this.graphicsDriver[0]));
+                    : GraphicsDrivers.VORTEK.equals(this.graphicsDriver[0])));
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
             this.dxwrapper = DXWrappers.parseIdentifier(dxwrapper);
             this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);

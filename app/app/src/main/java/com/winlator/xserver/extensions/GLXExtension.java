@@ -35,6 +35,8 @@ public class GLXExtension extends Extension {
     private final SparseArray<SparseLongArray> clientGLContexts = new SparseArray<>();
     private final String glxExtensions = "GLX_ARB_create_context GLX_ARB_get_proc_address";
     private final String hostCachePath;
+    private final boolean autoPresentFlip;
+    private Boolean lastGeometry;
     private final Callback<XClient> onDestroyClientListener = (client) -> {
         destroyAllGLContexts(client.fd);
         destroyAllGLXContexts(client.fd);
@@ -47,6 +49,7 @@ public class GLXExtension extends Extension {
     public GLXExtension(XServer xServer, byte majorOpcode) {
         super(xServer, majorOpcode);
         hostCachePath = FileUtils.getHostCachePath(xServer.activity);
+        autoPresentFlip = xServer.activity.getIntent().getBooleanExtra("present_flip_auto", false);
         instance = this;
     }
 
@@ -341,7 +344,7 @@ public class GLXExtension extends Extension {
     }
 
     @Keep
-    private boolean updateWindowContent(int drawableId, short width, short height, boolean flipY) {
+    private boolean updateWindowContent(int drawableId, short width, short height, boolean geometry) {
         Drawable drawable = xServer.drawableManager.getDrawable(drawableId);
         if (drawable == null) return true;
 
@@ -350,7 +353,13 @@ public class GLXExtension extends Extension {
 
             drawable.setData(null);
             Texture texture = drawable.getTexture();
-            texture.setFlipY(flipY != VortekFlipHack.invertFlipY());
+            // Gladio's old fixed convention was always true before the profile inversion.
+            texture.setFlipY(autoPresentFlip ? geometry : !VortekFlipHack.invertFlipY());
+            if (autoPresentFlip && com.winlator.BuildConfig.DEBUG &&
+                    (lastGeometry == null || lastGeometry != geometry)) {
+                lastGeometry = geometry;
+                android.util.Log.d("PackPresent", "drawable=" + drawableId + " geometry=" + geometry);
+            }
             // copyFromReadBuffer copies logical RGBA from the GL framebuffer.
             // No presentation swizzle, even if a legacy profile requested one.
             texture.setSwapRB(false);

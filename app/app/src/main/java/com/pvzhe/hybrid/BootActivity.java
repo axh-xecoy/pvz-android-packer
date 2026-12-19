@@ -113,7 +113,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
             try {
                 GameProfile profile = GameProfile.load(this, attempt);
                 Provisioner.Result result = Provisioner.ensure(this, profile, this);
-                ui.post(() -> launch(result));
+                ui.post(() -> launch(result, profile));
             } catch (Throwable t) {
                 ui.post(() -> fail(t));
             }
@@ -146,8 +146,12 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         });
     }
 
-    private void launch(Provisioner.Result result) {
+    private void launch(Provisioner.Result result, GameProfile profile) {
         Intent intent = new Intent(this, XServerDisplayActivity.class);
+        // Android can recreate the display activity directly after killing a
+        // background process. The original intent survives, static fields do not.
+        intent.putExtra("present_flip_auto", profile.autoPresentFlip);
+        intent.putExtra("present_flip_invert", profile.presentFlipInvert);
         intent.putExtra("container_id", result.containerId);
         intent.putExtra("exec_path", result.execPath);
         if (packaged) {

@@ -21,7 +21,7 @@ python scripts/pack-game.py 'D:\my-game-pack' --version 1.2.3
 
 保留生成的 `pack.json`。其中 `app.id` 决定安装身份，`packId` 用于识别游戏数据。修改安装包名只需配置 `app.id`，不要全局替换源码中的 `com.winlator`。已有 `com.winlator` 安装的设备请使用独立 ID 测试。自定义 ID 仍属实验功能，只支持 Android 主用户。
 
-详见[打包、版本号与签名指南](docs/15-packager-quickstart.md)和[旧版 PvZ 构建说明](PVZHE.md)。
+要随游戏装入预设，把文件按 C 盘结构放在 `overlay/`，例如 `overlay/users/xuser/AppData/Roaming/MyGame/config.ini`。注册表预填写入 `pack.json` 的 `registry` 数组。详见[文件覆盖和注册表预填](docs/15-packager-quickstart.md#文件覆盖和注册表预填)、[打包、版本号与签名指南](docs/15-packager-quickstart.md)和[旧版 PvZ 构建说明](PVZHE.md)。
 
 ## 上游 Winlator
 

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "packId": "pvzhe-classic",
+  "app": {
+    "id": "com.xecoy.pvzhe",
+    "name": "经典杂交版",
+    "versionName": "3.20.1",
+    "versionCode": 6040005
+  },
+  "launch": {
+    "exe": "D:/PvZ/PlantsVsZombies.exe",
+    "cwd": "D:/PvZ"
+  },
+  "runtime": {
+    "presentFlipInvert": "auto"
+  },
+  "registry": [
+    {
+      "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+      "name": "FailureReason",
+      "type": "REG_SZ",
+      "value": ""
+    },
+    {
+      "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+      "name": "Warning",
+      "type": "REG_SZ",
+      "value": ""
+    },
+    {
+      "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+      "name": "MinVidMemory",
+      "type": "REG_DWORD",
+      "value": 6
+    },
+    {
+      "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+      "name": "RecVidMemory",
+      "type": "REG_DWORD",
+      "value": 14
+    },
+    {
+      "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+      "name": "Version",
+      "type": "REG_DWORD",
+      "value": 2
+    }
+  ]
+}

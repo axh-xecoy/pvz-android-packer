@@ -153,6 +153,8 @@ def resolve_relative_file(root, parts, field):
 def scan_drives(root):
     files = {}
     dirs = {}
+    overlays = set()
+    targets = {}
 
     def scan(parent, parts):
         seen = set()
@@ -163,19 +165,28 @@ def scan_drives(root):
             if key in seen:
                 raise PackError(f"Windows name/case collision in {parent}: {name!r}")
             seen.add(key)
-            if parts == ("C",) and key == "windows":
-                raise PackError("C/windows overlay is not allowed in Phase 1")
+            if drive == "C" and parts == ("C",) and key == "windows":
+                raise PackError("C/windows is protected; use overlay/ for explicit C: overrides")
             child = parts + (name,)
-            if stat.S_ISDIR(node_mode(path)):
+            folded = tuple(map(name_key, child))
+            is_dir = stat.S_ISDIR(node_mode(path))
+            if folded in targets and (not is_dir or targets[folded] != (child, True)):
+                raise PackError(f"C/ and overlay/ target collision: {windows_path(child)}")
+            targets[folded] = (child, is_dir)
+            if folded in {("c", "windows", "pack-launch.exe"), ("c", "windows", "pack-launch.dat")}:
+                raise PackError("reserved pack launcher path")
+            if is_dir:
                 contains_file |= scan(path, child)
             else:
                 files[child] = path
+                if drive == "overlay":
+                    overlays.add(child)
                 contains_file = True
         if contains_file:
             dirs[tuple(map(name_key, parts))] = parts
         return contains_file
 
-    for drive in ("C", "D"):
+    for drive in ("C", "D", "overlay"):
         matches = [entry for entry in root.iterdir() if name_key(entry.name) == drive.lower()]
         if not matches:
             continue
@@ -183,8 +194,43 @@ def scan_drives(root):
             raise PackError(f"the drive directory must be spelled exactly {drive}/ with no aliases")
         if not stat.S_ISDIR(node_mode(matches[0])):
             raise PackError(f"{drive}/ must be a directory")
-        scan(matches[0], (drive,))
-    return files, dirs
+        scan(matches[0], ("C" if drive == "overlay" else drive,))
+    return files, dirs, overlays
+
+
+def registry_entries(rows):
+    if not isinstance(rows, list) or len(rows) > 256:
+        raise PackError("registry must be an array with at most 256 values")
+    result, seen = [], set()
+    for i, row in enumerate(rows):
+        field = f"registry[{i}]"
+        closed_object(row, field, ("key", "name", "type", "value"), ("mode",))
+        key = safe_text(row["key"], field + ".key")
+        hive, _, subkey = key.partition("\\")
+        hive = {"HKEY_CURRENT_USER": "HKCU", "HKEY_LOCAL_MACHINE": "HKLM"}.get(hive.upper(), hive.upper())
+        if (hive not in ("HKCU", "HKLM") or "/" in key or len(subkey.encode("utf-16le")) > 510
+                or any(not part.strip() for part in subkey.split("\\"))):
+            raise PackError(f"{field}.key must be HKCU or HKLM followed by a Windows subkey")
+        name, kind, value = row["name"], row["type"], row["value"]
+        if name != "":
+            safe_text(name, field + ".name")
+        identity = (hive, name_key(subkey), name_key(name))
+        if identity in seen or len(name.encode("utf-16le")) > 510:
+            raise PackError(f"{field} duplicate or oversized registry value name")
+        seen.add(identity)
+        mode = row.get("mode", "once")
+        if mode not in ("once", "missing", "always"):
+            raise PackError(f"{field}.mode must be once, missing or always")
+        if kind == "REG_DWORD":
+            if type(value) is not int or not 0 <= value <= 0xffffffff:
+                raise PackError(f"{field}.value must be an unsigned 32-bit integer")
+        elif kind in ("REG_SZ", "REG_EXPAND_SZ"):
+            if not isinstance(value, str) or "\0" in value or len(value.encode("utf-16le")) > 8192:
+                raise PackError(f"{field}.value must be a string of up to 4096 UTF-16 units without NUL")
+        else:
+            raise PackError(f"{field}.type must be REG_SZ, REG_EXPAND_SZ or REG_DWORD")
+        result.append({**row, "key": hive + "\\" + subkey, "mode": mode})
+    return result
 
 
 def validate_pe(path):
@@ -289,7 +335,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         raise PackError("the configuration file must be spelled pack.json")
     with config.open(encoding="utf-8") as stream:
         raw = json.load(stream, object_pairs_hook=strict_object, parse_constant=reject_constant)
-    closed_object(raw, "pack.json", ("schemaVersion", "app", "launch"), ("packId", "runtime"))
+    closed_object(raw, "pack.json", ("schemaVersion", "app", "launch"), ("packId", "runtime", "registry"))
     if type(raw["schemaVersion"]) is not int or raw["schemaVersion"] != 1:
         raise PackError("schemaVersion must be 1")
     app = closed_object(raw["app"], "app", ("id", "name"), ("icon", "versionCode", "versionName"))
@@ -309,7 +355,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
     launch = closed_object(raw["launch"], "launch", ("exe",), ("cwd", "args"))
     if launch.get("args", []) != []:
         raise PackError("launch.args must be omitted or [] until runtime quoting is supported")
-    files, dirs = scan_drives(root)
+    files, dirs, overlays = scan_drives(root)
     exe_request = drive_parts(launch["exe"], "launch.exe")
     file_index = {tuple(map(name_key, path)): path for path in files}
     exe = file_index.get(tuple(map(name_key, exe_request)))
@@ -340,14 +386,18 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         "app": {**app, "icon": icon_source},
         "launch": {"exe": windows_path(exe), "cwd": windows_path(cwd), "args": []},
     }
+    if "registry" in raw:
+        metadata["registry"] = registry_entries(raw["registry"])
+    if overlays:
+        metadata["overlays"] = ["/".join(parts) for parts in sorted(overlays)]
     if "runtime" in raw:
         runtime = closed_object(raw["runtime"], "runtime", (), ("profile", "screenSize", "presentFlipInvert"))
         if runtime.get("profile", PROFILE) != PROFILE:
             raise PackError(f"runtime.profile must be {PROFILE}")
         metadata["runtime"] = {"profile": PROFILE}
         if 'presentFlipInvert' in runtime:
-            if type(runtime['presentFlipInvert']) is not bool:
-                raise PackError('runtime.presentFlipInvert must be a boolean')
+            if type(runtime['presentFlipInvert']) is not bool and runtime['presentFlipInvert'] != 'auto':
+                raise PackError('runtime.presentFlipInvert must be a boolean or "auto"')
             metadata['runtime']['presentFlipInvert'] = runtime['presentFlipInvert']
         if "screenSize" in runtime:
             screen = runtime["screenSize"]
@@ -608,7 +658,7 @@ def init_pack(argv):
     directory_path(root)
     if any(name_key(p.name) == "pack.json" for p in root.iterdir()):
         raise PackError("pack.json already exists")
-    files, _ = scan_drives(root)
+    files, _, _ = scan_drives(root)
     entries = [windows_path(parts) for parts in files if parts[-1].lower().endswith(".exe")]
     if not args.exe and len(entries) > 1:
         raise PackError("multiple executables, select one with --exe D:/Game/Game.exe")
@@ -620,6 +670,7 @@ def init_pack(argv):
               "app": {"id": package, "name": name, "versionName": "1.0.0"},
               "launch": {"exe": windows_path(parts)}}
     (root / parts[0]).mkdir(exist_ok=True)
+    (root / "overlay").mkdir(exist_ok=True)
     with (root / "pack.json").open("x", encoding="utf-8") as stream:
         json.dump(config, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
@@ -658,7 +709,7 @@ def main(argv=None):
             print(f"pack-game init: {exc}", file=sys.stderr)
             return 1
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, help="input directory containing pack.json and optional C/ and D/")
+    parser.add_argument("project", type=Path, help="input directory containing pack.json, C/, D/ and optional overlay/")
     parser.add_argument("--version", metavar="SEMVER", help="replace pack.json versions with this versionName and an automatic versionCode (e.g. 1.2.3)")
     parser.add_argument("--version-code", type=int, help="override Android versionCode (1..2100000000); use increasing codes for repeated prereleases or builds")
     mode = parser.add_mutually_exclusive_group()

@@ -30,9 +30,11 @@ import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Validated Phase 1 payload and conservative, private C:/D: deployment. */
 final class PackagedPayload {
@@ -49,8 +51,11 @@ final class PackagedPayload {
     final String cwd;
     final String screenSize;
     final boolean presentFlipInvert;
+    final boolean autoPresentFlip;
     private final String manifestSha256;
     private final List<Entry> files;
+    private final Set<String> overlays = new HashSet<>();
+    private final String registry;
 
     static boolean exists(Context context) {
         try {
@@ -83,6 +88,7 @@ final class PackagedPayload {
         require(packId.matches("[a-z0-9][a-z0-9._-]{0,95}"), "非法 packId");
         JSONObject app = manifest.getJSONObject("app");
         appId = string(app, "id");
+        registry = registryData(manifest.has("registry") ? manifest.getJSONArray("registry") : new JSONArray());
         for (String field : new String[]{"id", "name", "icon", "versionName"}) {
             require(!string(app, field).trim().isEmpty(), "app." + field + " 为空");
         }
@@ -93,7 +99,8 @@ final class PackagedPayload {
         require(!runtime.has("profile") || "wined3d-gladio".equals(string(runtime, "profile")),
                 "不支持的 runtime.profile");
         Object flip = runtime.opt("presentFlipInvert");
-        require(flip == null || flip instanceof Boolean, "非法 runtime.presentFlipInvert");
+        autoPresentFlip = "auto".equals(flip);
+        require(flip == null || flip instanceof Boolean || autoPresentFlip, "非法 runtime.presentFlipInvert");
         presentFlipInvert = Boolean.TRUE.equals(flip);
         screenSize = runtime.has("screenSize") ? string(runtime, "screenSize") : "1080x600";
         require(screenSize.matches("[1-9][0-9]{0,3}x[1-9][0-9]{0,3}"), "非法 runtime.screenSize");
@@ -108,6 +115,13 @@ final class PackagedPayload {
         cwd = launch.has("cwd") ? launchPath(string(launch, "cwd")) : exe.substring(0, exe.lastIndexOf('/'));
 
         files = new ArrayList<>();
+        if (manifest.has("overlays")) {
+            JSONArray values = manifest.getJSONArray("overlays");
+            for (int i = 0; i < values.length(); i++) {
+                String path = values.getString(i);
+                require(path.startsWith("C/") && overlays.add(path), "无效的覆盖路径: " + path);
+            }
+        }
         Map<String, String> spellings = new HashMap<>();
         Map<String, Boolean> isFile = new HashMap<>();
         JSONArray entries = manifest.getJSONArray("files");
@@ -116,8 +130,10 @@ final class PackagedPayload {
             String path = string(item, "path");
             require(path.startsWith("C/") || path.startsWith("D/"), "非法载荷盘符: " + path);
             String[] parts = path.split("/", -1);
-            require(!("C".equals(parts[0]) && "windows".equals(fold(parts[1]))),
-                    "Phase 1 不允许部署到 C:/windows: " + path);
+            if ("C".equals(parts[0]) && "windows".equals(fold(parts[1]))) {
+                require(overlays.contains(path) && !fold(path).matches("c/windows/pack-launch[.](exe|dat)"),
+                        "受保护的启动器或系统路径: " + path);
+            }
             String prefix = parts[0];
             for (int j = 0; j < parts.length; j++) {
                 if (j > 0) {
@@ -133,10 +149,50 @@ final class PackagedPayload {
             }
             files.add(new Entry(path, fingerprint(item)));
         }
+        for (String path : overlays) {
+            require(path.equals(spellings.get(fold(path))) && Boolean.TRUE.equals(isFile.get(fold(path))),
+                    "清单缺少覆盖文件: " + path);
+        }
         require(exe.equals(spellings.get(fold(exe))) && Boolean.TRUE.equals(isFile.get(fold(exe))),
                 "launch.exe 未按准确大小写列入 files");
         require(cwd.equals(spellings.get(fold(cwd))) && Boolean.FALSE.equals(isFile.get(fold(cwd))),
                 "launch.cwd 必须是载荷目录，并与载荷大小写一致");
+    }
+
+    // Each value is a fixed sequence of NUL-terminated UTF-16 fields for the Wine helper.
+    // No shell, .reg parsing, or offline editing of user.reg while Wine may be running.
+    private String registryData(JSONArray rows) throws IOException, JSONException {
+        require(rows.length() <= 256, "注册表项目过多");
+        StringBuilder out = new StringBuilder();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            String key = string(row, "key"), name = string(row, "name");
+            String kind = string(row, "type"), mode = string(row, "mode");
+            require(key.startsWith("HKCU\\") || key.startsWith("HKLM\\"), "注册表根键无效");
+            String subkey = key.substring(5);
+            require(!subkey.isEmpty() && subkey.length() <= 255 && !subkey.endsWith("\\")
+                    && !subkey.startsWith("\\") && !subkey.contains("\\\\") && !subkey.contains("/")
+                    && name.length() <= 255 && key.indexOf(0) < 0 && name.indexOf(0) < 0, "注册表路径无效");
+            require(mode.equals("once") || mode.equals("missing") || mode.equals("always"), "注册表写入模式无效");
+            String value;
+            if ("REG_DWORD".equals(kind)) {
+                long number = integer(row, "value");
+                require(number >= 0 && number <= 0xffffffffL, "注册表 DWORD 越界");
+                value = String.format(Locale.ROOT, "%08x", number);
+            } else {
+                require(kind.equals("REG_SZ") || kind.equals("REG_EXPAND_SZ"), "注册表值类型无效");
+                value = string(row, "value");
+                require(value.length() <= 4096 && value.indexOf(0) < 0, "注册表字符串无效");
+            }
+            String identity = packId + '\0' + fold(key) + '\0' + fold(name);
+            require(seen.add(identity), "注册表值重复");
+            String data = kind + '\0' + value + '\0' + mode;
+            out.append(key).append('\0').append(name).append('\0').append(data).append('\0')
+                    .append(hex(newDigest().digest(identity.getBytes(StandardCharsets.UTF_8)))).append('\0')
+                    .append(hex(newDigest().digest(data.getBytes(StandardCharsets.UTF_8)))).append('\0');
+        }
+        return out.toString();
     }
 
     String exeDos() { return toDos(exe); }
@@ -221,12 +277,24 @@ final class PackagedPayload {
             previousFiles = previous.getJSONObject("files");
         }
 
+        // A case-only rename on the build host must not re-apply an overlay
+        // over a player-edited file in an existing Wine directory.
+        Map<String, JSONObject> oldOverlays = new HashMap<>();
+        if (sameContainer && !overlays.isEmpty()) {
+            java.util.Iterator<String> names = previousFiles.keys();
+            while (names.hasNext()) {
+                String path = names.next();
+                JSONObject previous = previousFiles.getJSONObject(path);
+                if (previous.optBoolean("overlay")) oldOverlays.put(fold(path), previous);
+            }
+        }
         JSONObject installed = new JSONObject();
         int processed = 0;
         int lastPercent = 90;
         for (Entry entry : files) {
-            File target = paths.resolve(c, d, entry.path, true);
-            JSONObject previousEntry = previousFiles.optJSONObject(entry.path);
+            boolean overlay = overlays.contains(entry.path);
+            File target = paths.resolve(c, d, entry.path, true, overlay);
+            JSONObject previousEntry = overlay ? oldOverlays.get(fold(entry.path)) : previousFiles.optJSONObject(entry.path);
             Fingerprint prior = previousEntry == null ? null : fingerprint(previousEntry);
             JSONObject oldOwner = previousEntry == null ? null : previousEntry.optJSONObject("owned");
             Fingerprint owned = oldOwner != null && (entry.path.charAt(0) == 'D' || sameContainer)
@@ -237,6 +305,10 @@ final class PackagedPayload {
             if (kind == 0) {
                 install(context.getAssets(), entry, target, null);
                 paths.remember(target);
+                owned = entry.expected;
+            } else if (overlay && previousEntry == null) {
+                // Explicit first overlay replaces a template file. Later upgrades still protect saves.
+                install(context.getAssets(), entry, target, null, true);
                 owned = entry.expected;
             } else if (!entry.expected.same(prior)) {
                 if (owned != null && !entry.expected.same(owned) && owned.matchesFile(target)) {
@@ -256,6 +328,7 @@ final class PackagedPayload {
             // An unchanged declaration never triggers an overwrite. Keep the last deployed hash so
             // a future update can tell untouched payload from user-modified files on demand.
             JSONObject record = entry.expected.toJson();
+            if (overlay) record.put("overlay", true);
             if (owned != null) record.put("owned", owned.toJson());
             installed.put(entry.path, record);
 
@@ -268,13 +341,13 @@ final class PackagedPayload {
                 lastPercent = percent;
             }
         }
-        File workDir = paths.resolve(c, d, cwd, false);
+        File workDir = paths.resolve(c, d, cwd, false, cwd.startsWith("C/"));
         require(type(workDir) == OsConstants.S_IFDIR, "启动工作目录无效: " + cwd);
         File windows = paths.directory(c, "windows", false);
         try (InputStream launcher = context.getAssets().open(ASSET_DIR + "/pack-launch.exe")) {
             writeLauncherFile(paths.child(windows, "pack-launch.exe"), launcher);
         }
-        byte[] launchConfig = (exeDos() + '\0' + cwdDos() + '\0').getBytes(StandardCharsets.UTF_16LE);
+        byte[] launchConfig = (exeDos() + '\0' + cwdDos() + '\0' + registry).getBytes(StandardCharsets.UTF_16LE);
         require(exeDos().length() < 4096 && cwdDos().length() < 4096, "Windows 启动路径过长");
         try (InputStream config = new java.io.ByteArrayInputStream(launchConfig)) {
             writeLauncherFile(paths.child(windows, "pack-launch.dat"), config);
@@ -311,6 +384,11 @@ final class PackagedPayload {
 
     private static boolean install(AssetManager assets, Entry entry, File target, Fingerprint replaceOnly)
             throws IOException {
+        return install(assets, entry, target, replaceOnly, false);
+    }
+
+    private static boolean install(AssetManager assets, Entry entry, File target, Fingerprint replaceOnly, boolean overlay)
+            throws IOException {
         File parent = target.getParentFile();
         require(parent.getUsableSpace() >= entry.expected.size, "可用空间不足: " + entry.path);
         File temporary = File.createTempFile(".pack-file-", ".tmp", parent);
@@ -319,7 +397,10 @@ final class PackagedPayload {
                 verifyAsset(assets, entry, out);
                 out.getFD().sync();
             }
-            if (replaceOnly != null) {
+            if (overlay) {
+                require(type(target) == OsConstants.S_IFREG, "覆盖目标在部署期间改变: " + entry.path);
+                rename(temporary, target);
+            } else if (replaceOnly != null) {
                 // Verification/copying can take a while. Confirm the old bytes still match before replacing.
                 if (type(target) != OsConstants.S_IFREG || !replaceOnly.matchesFile(target)) return false;
                 rename(temporary, target);
@@ -390,10 +471,15 @@ final class PackagedPayload {
     private static final class Paths {
         private final Map<File, Map<String, String>> directories = new HashMap<>();
 
-        File resolve(File c, File d, String path, boolean leafIsFile) throws IOException {
+        File resolve(File c, File d, String path, boolean leafIsFile, boolean windowsCase) throws IOException {
             File current = path.charAt(0) == 'C' ? c : d;
             String[] parts = path.split("/");
             for (int i = 1; i < parts.length; i++) {
+                if (windowsCase) {
+                    String actual = names(current).get(fold(parts[i]));
+                    require(actual == null || !actual.isEmpty(), "大小写冲突: " + path);
+                    if (actual != null) parts[i] = actual;
+                }
                 current = leafIsFile && i == parts.length - 1
                         ? child(current, parts[i]) : directory(current, parts[i], leafIsFile);
             }

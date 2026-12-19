@@ -154,6 +154,10 @@ typedef struct GLRenderer {
     GLQuery* activeQuery;
     uint64_t queriesStartTime;
     uint32_t frameCount;
+    // Per GLX renderer, independent of optional performance counters.
+    bool frameDrewGeometry;
+    bool frameBlittedColor;
+    bool lastFrameGeometry;
 
     PixelReadCache* pixelReadCache;
 } GLRenderer;

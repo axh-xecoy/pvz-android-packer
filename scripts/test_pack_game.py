@@ -154,16 +154,83 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(manifest['app']['icon'], '@default')
         self.assertEqual((generated / 'res/drawable-nodpi/pack_app_icon.png').read_bytes(), packer.pe_icon.default_icon())
 
-    def test_presentation_flip_is_opt_in_boolean(self):
-        for value in (True, False):
+    def test_presentation_flip_accepts_boolean_or_auto(self):
+        for value in (True, False, "auto"):
             self.config['runtime']['presentFlipInvert'] = value
             self.write_config()
-            self.assertIs(packer.validate_pack(self.root).metadata['runtime']['presentFlipInvert'], value)
+            self.assertEqual(packer.validate_pack(self.root).metadata['runtime']['presentFlipInvert'], value)
         for invalid in (1, 'true', None):
             self.config['runtime']['presentFlipInvert'] = invalid
             self.write_config()
             with self.assertRaisesRegex(packer.PackError, 'presentFlipInvert'):
                 packer.validate_pack(self.root)
+
+    def test_classic_example_uses_auto_flip_and_one_time_registry_defaults(self):
+        example = SCRIPT.parent.parent / "docs/examples/classic/pack.json"
+        self.config = json.loads(example.read_text(encoding="utf-8"))
+        self.write_config()
+        game = self.root / "D/PvZ"
+        game.mkdir()
+        (game / "PlantsVsZombies.exe").write_bytes(executable_bytes())
+        metadata = packer.validate_pack(self.root, "com.xecoy.pvzhe").metadata
+        self.assertEqual(metadata["runtime"]["presentFlipInvert"], "auto")
+        self.assertEqual({item["mode"] for item in metadata["registry"]}, {"once"})
+        defaults = {item["name"]: item["value"] for item in metadata["registry"]}
+        self.assertEqual(defaults["FailureReason"], "")
+
+    def test_global_overlay_maps_to_c_root_independent_of_exe(self):
+        overlay = self.root / "overlay"
+        for path in ("a.txt", "aaa/a.txt", "Users/xuser/AppData/Roaming/Game/config.ini", "Windows/game.ini"):
+            target = overlay / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"content")
+        pack = packer.validate_pack(self.root)
+        manifest = packer.stage_pack(pack, self.temp / "staged")
+        self.assertEqual(set(manifest["overlays"]), {
+            "C/a.txt", "C/aaa/a.txt", "C/Users/xuser/AppData/Roaming/Game/config.ini", "C/Windows/game.ini"})
+        self.assertNotIn("C/override.ini", manifest["overlays"])
+        self.assertTrue(set(manifest["overlays"]) <= {f["path"] for f in manifest["files"]})
+        self.assertEqual(manifest["launch"]["exe"], "D:/游戏 Files/Game.EXE")
+
+    def test_overlay_conflicts_and_launcher_paths_rejected(self):
+        overlay = self.root / "overlay"
+        overlay.mkdir()
+        conflict = overlay / "OVERRIDE.ini"
+        conflict.write_bytes(b"duplicate")
+        with self.assertRaisesRegex(packer.PackError, "collision"):
+            packer.validate_pack(self.root)
+        conflict.unlink()
+        (overlay / "windows").mkdir()
+        (overlay / "windows/PACK-launch.DAT").touch()
+        with self.assertRaisesRegex(packer.PackError, "reserved"):
+            packer.validate_pack(self.root)
+
+    def test_registry_types_and_modes_round_trip(self):
+        self.config["registry"] = [
+            dict(key=r"HKEY_CURRENT_USER\Software\游戏", name="Path", type="REG_SZ", value='D:\\游戏\\"x"'),
+            dict(key=r"hkcu\Software\游戏", name="", type="REG_DWORD", value=0xffffffff, mode="always"),
+            dict(key=r"HKLM\Software\Game", name="Dir", type="REG_EXPAND_SZ", value="%APPDATA%", mode="missing")]
+        self.write_config()
+        result = packer.stage_pack(packer.validate_pack(self.root), self.temp / "staged")["registry"]
+        self.assertEqual(result[0]["key"], r"HKCU\Software\游戏")
+        self.assertEqual(result[0]["mode"], "once")
+        self.assertEqual(result[0]["value"], self.config["registry"][0]["value"])
+        self.assertEqual(result[1]["value"], 0xffffffff)
+        self.assertEqual(result[2], self.config["registry"][2])
+
+    def test_registry_rejects_invalid_or_ambiguous_entries(self):
+        item = dict(key=r"HKCU\Software\Game", name="x", type="REG_DWORD", value=0)
+        for change in (dict(key="HKCU"), dict(key=r"HKCR\Software"), dict(key="HKLM\\a\\\\b"),
+                       dict(name=None), dict(type="REG_BINARY"), dict(mode="wrong"), dict(value=True),
+                       dict(value=-1), dict(value=2**32), dict(type="REG_SZ", value="a\0b"),
+                       dict(type="REG_SZ", value="a"*4097), dict(unexpected=True)):
+            with self.subTest(change=change), self.assertRaises(packer.PackError):
+                packer.registry_entries([{**item, **change}])
+        with self.assertRaisesRegex(packer.PackError, "duplicate"):
+            packer.registry_entries([item, {**item, "name": "X", "key": r"hkey_current_user\software\game"}])
+        for invalid in (None, {}, [item]*257):
+            with self.assertRaises(packer.PackError):
+                packer.registry_entries(invalid)
 
     def test_bad_launch_paths(self):
         for value in ("D:/../Game.exe", "D:/a/../Game.exe", "D:/./Game.exe", "D://Game.exe",
@@ -269,6 +336,7 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(packer.main(["init", str(empty)]), 0)
         spec = json.loads((empty / "pack.json").read_text(encoding="utf-8"))
         self.assertTrue((empty / "D").is_dir())
+        self.assertTrue((empty / "overlay").is_dir())
         self.assertTrue(packer.pack_runtime.alias_for(spec["app"]["id"]))
         (self.root / "pack.json").unlink()
         (self.game / "install.exe").write_bytes(executable_bytes())
