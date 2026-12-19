@@ -11,7 +11,7 @@
 
 本仓库是 [brunodev85/winlator](https://github.com/brunodev85/winlator) 的 fork（LGPL-2.1）。
 
-- 基线版本：**Winlator 11.2**（`app` 源码来自 `brunodev85/winlator-app`）
+- 基线版本：**Winlator 11.2**（`winlator/` 源码来自 `brunodev85/winlator-app`）
 - 基线提交：`30aafbd`（Update box64 from installable components）
 - 保留 `upstream` 远端以便跟进上游修复
 
@@ -19,11 +19,11 @@
 
 | 事实 | 出处 | 后果 |
 | --- | --- | --- |
-| 唯一桌面入口是 `MainActivity` | `app/AndroidManifest.xml` | 改图标只是给"容器管理器"换皮 |
+| 唯一桌面入口是 `MainActivity` | `winlator/app/src/main/AndroidManifest.xml` | 改图标只是给"容器管理器"换皮 |
 | 游戏画面在 `XServerDisplayActivity`，`exported="false"` | 同上 | 外部 App **无法**用 Intent 直接调起，做壳子这条路走不通 |
 | 容器列表 / 设置 / 输入映射编辑器都在同一个 APK | `ContainersFragment`、`SettingsFragment`、`InputControlsFragment` | 不删代码，用户迟早滑进 Winlator 界面 |
 
-真正的"直启"契约藏在上游代码里（`app/src/main/java/com/winlator/ShortcutsFragment.java`）：
+真正的"直启"契约藏在上游代码里（`winlator/app/src/main/java/com/winlator/ShortcutsFragment.java`）：
 
 ```java
 Intent intent = new Intent(activity, XServerDisplayActivity.class);
@@ -39,14 +39,14 @@ activity.startActivity(intent);
 
 ```
 pvzhe-for-android/
-├── app/                  # winlator-app 源码（Android 工程主体）
+├── winlator/             # winlator-app 源码（Android 工程主体）
 ├── android_alsa/         # 音频服务（CMake）
 ├── glibc_patches/        # glibc 补丁
 ├── input_controls/       # 上游自带的 .icp 触控配置
 ├── vortek/               # Vulkan 渲染器源码
 ├── gladio/               # 图形层源码
 ├── docs/                 # 本项目文档（基线 / 无感规范 / 启动链路 / 构建 / 路线图）
-├── payload/              # 游戏载荷（gitignore，本地放 3.20.1 文件）
+├── app/                  # 打包配置、图标、游戏本体和覆盖文件
 ├── scripts/              # 构建与打包脚本
 └── PVZHE.md              # 本文件
 ```
@@ -75,4 +75,4 @@ pvzhe-for-android/
 
 - 上游为 **LGPL-2.1**：对外分发本 fork 必须公开 App 层修改。
 - 游戏资源版权属 PopCap / 潜艇伟伟迷，**不得公开分发**；本仓库只放脚本与补丁，
-  游戏文件通过 `payload/` 本地注入（已被 gitignore）。
+  游戏文件通过 `app/game/` 本地注入（已被 gitignore）。

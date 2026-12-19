@@ -52,7 +52,6 @@ class Pack:
     metadata: dict
     icon: Path | None
     files: dict
-    input_root: Path
 
 
 def closed_object(value, location, required, optional=()):
@@ -282,9 +281,17 @@ def validate_pe(path):
 
 
 def read_icon(path):
-    """Check PNG framing and chunk CRCs before passing it to Android's image decoder."""
+    """Convert a local ICO when needed, then verify the PNG handed to Android."""
     with path.open("rb") as stream:
-        return validate_icon_png(stream.read(MAX_ICON_BYTES + 1))
+        data = stream.read(MAX_ICON_BYTES + 1)
+    if path.suffix.lower() == ".ico":
+        if len(data) > MAX_ICON_BYTES:
+            raise PackError(f"{path.name} must be no larger than 16 MiB")
+        try:
+            return validate_icon_png(pe_icon.read_ico(data))
+        except ValueError as exc:
+            raise PackError(f"Invalid {path.name}: {exc}") from exc
+    return validate_icon_png(data)
 
 
 def game_icon(exe):
@@ -293,7 +300,7 @@ def game_icon(exe):
         if icon is not None:
             return validate_icon_png(icon), "@exe"
     except ValueError as exc:
-        raise PackError(f"Cannot extract launch.exe icon: {exc}. Supply app.icon to override.") from exc
+        raise PackError(f"Cannot extract EXE icon: {exc}. Supply icon.ico to override.") from exc
     return pe_icon.default_icon(), "@default"
 
 
@@ -336,7 +343,7 @@ def resolve_version(app, version, version_code):
     # a stale code in pack.json cannot silently follow a new release.
     if version is None:
         if "versionName" not in app:
-            raise PackError("provide --version MAJOR.MINOR.PATCH or app.versionName")
+            raise PackError("provide --version MAJOR.MINOR.PATCH or set version in pack.json")
         version = safe_text(app["versionName"], "app.versionName")
         if version_code is not None or "versionCode" in app:
             return version, checked_version_code(version_code if version_code is not None else app["versionCode"])
@@ -356,15 +363,43 @@ def resolve_version(app, version, version_code):
     return version, 2 * core + (1 if prerelease else 2)
 
 
+def project_config(root):
+    """Expand the editable app definition into the internal APK manifest fields."""
+    config = load_definition(root, "pack.json")
+    if isinstance(config, dict) and "app" in config:
+        closed_object(config, "pack.json", ("schemaVersion", "app", "launch"), ("packId", "runtime", "registry"))
+        if type(config["schemaVersion"]) is not int or config["schemaVersion"] != 1:
+            raise PackError("schemaVersion must be 1")
+        return config
+
+    closed_object(config, "pack.json", ("id", "name", "exe"),
+                  ("packId", "version", "versionCode", "icon", "cwd", "preset", "screenSize", "presentFlipInvert"))
+    package = safe_text(config["id"], "id")
+    app = {key: config[key] for key in ("id", "name", "icon", "versionCode") if key in config}
+    if "version" in config:
+        app["versionName"] = config["version"]
+    runtime = {}
+    if "preset" in config:
+        if config["preset"] != "pvz-classic":
+            raise PackError("unknown preset (expected pvz-classic)")
+        runtime.update(tuning="pvz-classic", presentFlipInvert="auto")
+    for key in ("screenSize", "presentFlipInvert"):
+        if key in config:
+            runtime[key] = config[key]
+    return {
+        "layout": "payload",  # Internal deployment policy, independent of host directory names.
+        "packId": config.get("packId", package.lower()),
+        "app": app,
+        "launch": {key: config[key] for key in ("exe", "cwd") if key in config},
+        "runtime": runtime,
+        "registry": load_definition(root, "registry.json"),
+        "controls": controls_config(load_definition(root, "controls.json")),
+    }
+
+
 def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=None):
     directory_path(root)
-    raw = load_definition(root, "pack.json")
-    closed_object(raw, "pack.json", ("schemaVersion", "app", "launch"), ("packId", "runtime", "registry", "layout"))
-    layout = raw.get("layout", "drives")
-    if layout not in ("drives", "payload"):
-        raise PackError("layout must be drives or payload")
-    if type(raw["schemaVersion"]) is not int or raw["schemaVersion"] != 1:
-        raise PackError("schemaVersion must be 1")
+    raw = project_config(root)
     app = closed_object(raw["app"], "app", ("id", "name"), ("icon", "versionCode", "versionName"))
     if app["id"] != APP_ID:
         pack_runtime.alias_for(app["id"])
@@ -373,29 +408,24 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
     safe_text(app["name"], "app.name")
     app["versionName"], app["versionCode"] = resolve_version(app, version, version_code)
     icon = None
+    if "icon" not in app and any(name_key(p.name) == "icon.ico" for p in root.iterdir()):
+        app["icon"] = "icon.ico"
     if "icon" in app:
         icon = resolve_relative_file(root, relative_parts(app["icon"], "app.icon"), "app.icon")
-        if icon.suffix.lower() != ".png":
-            raise PackError("app.icon must be a project-relative PNG path")
+        if icon.suffix.lower() not in (".png", ".ico"):
+            raise PackError("app.icon must be a project-relative PNG or ICO path")
         read_icon(icon)
 
     launch = closed_object(raw["launch"], "launch", ("exe",), ("cwd", "args"))
     if launch.get("args", []) != []:
         raise PackError("launch.args must be omitted or [] until runtime quoting is supported")
     exe_request = drive_parts(launch["exe"], "launch.exe")
-    source = root
     mount = None
-    if layout == "payload":
-        if "registry" in raw:
-            raise PackError("use payload/registry.json instead of inline registry for layout=payload")
-        source = root / "payload"
-        directory_path(source)
+    if raw.get("layout") == "payload":
         mount = drive_parts(launch["cwd"], "launch.cwd", directory=True) if "cwd" in launch else exe_request[:-1]
         if mount[0] != "D" or tuple(map(name_key, exe_request[:len(mount)])) != tuple(map(name_key, mount)):
-            raise PackError("layout=payload requires launch.exe inside the D: game directory (launch.cwd)")
-        raw["registry"] = load_definition(source, "registry.json")
-        controls = controls_config(load_definition(source, "controls.json"))
-    files, dirs, overlays = scan_drives(source, mount)
+            raise PackError("exe must be inside the D: game directory (cwd)")
+    files, dirs, overlays = scan_drives(root, mount)
     file_index = {tuple(map(name_key, path)): path for path in files}
     exe = file_index.get(tuple(map(name_key, exe_request)))
     if not exe or Path(exe[-1]).suffix.lower() != ".exe":
@@ -427,9 +457,9 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
     }
     if "registry" in raw:
         metadata["registry"] = registry_entries(raw["registry"])
-    if layout == "payload":
+    if mount is not None:
         metadata["layout"] = "payload"
-        metadata["controls"] = controls
+        metadata["controls"] = raw["controls"]
     if overlays:
         metadata["overlays"] = ["/".join(parts) for parts in sorted(overlays)]
     if "runtime" in raw:
@@ -451,7 +481,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
             if not match or max(map(int, match.groups())) > 8192:
                 raise PackError("runtime.screenSize must be WIDTHxHEIGHT with each dimension in 1..8192")
             metadata["runtime"]["screenSize"] = screen
-    return Pack(metadata, icon, files, source)
+    return Pack(metadata, icon, files)
 
 
 def android_string(text):
@@ -591,7 +621,7 @@ def stage_experimental_runtime(candidate, generated, repo, allowed_id):
     if candidate is None:
         candidate = generated / 'auto-candidate'
         subprocess.run([sys.executable, str(repo / 'scripts/stage-runtime-relocation.py'),
-                        str(repo / 'app/app/src/main/assets'), str(candidate),
+                        str(repo / 'winlator/app/src/main/assets'), str(candidate),
                         '--application-id', allowed_id], check=True)
     profile = experimental_runtime_profile(candidate)
     if profile['applicationId'] != allowed_id:
@@ -606,7 +636,7 @@ def stage_experimental_runtime(candidate, generated, repo, allowed_id):
             raise PackError('invalid relocation archive entry')
         path = row['asset']
         parts = relative_parts(path, 'experimental runtime archive path')
-        original = resolve_relative_file(repo / 'app/app/src/main/assets', parts, 'original runtime archive')
+        original = resolve_relative_file(repo / 'winlator/app/src/main/assets', parts, 'original runtime archive')
         relocated = resolve_relative_file(source, parts, 'relocated runtime archive')
         signature = row['outputSha256']
         if path in expected or file_sha256(original) != row['sourceSha256'] or file_sha256(relocated) != signature:
@@ -617,7 +647,7 @@ def stage_experimental_runtime(candidate, generated, repo, allowed_id):
     snapshot = generated / 'runtime-input'
     shutil.copytree(source, snapshot / 'assets', symlinks=True)
     subprocess.run([sys.executable, str(repo / 'scripts/stage-runtime-relocation.py'),
-                    str(repo / 'app/app/src/main/assets'), str(snapshot),
+                    str(repo / 'winlator/app/src/main/assets'), str(snapshot),
                     '--application-id', allowed_id, '--verify-existing'], check=True)
     subprocess.run([sys.executable, str(repo / 'scripts/audit-runtime-paths.py'), str(snapshot / 'assets'),
                     '--fail-on-foreign', '--allow-package', allowed_id, '--allow-package', 'com.termux', '--json'],
@@ -650,7 +680,7 @@ def build_pack(repo, pack, variant, output, runtime_candidate=None, signing_file
         gradle_options['env'] = env
     if previous:
         pack_output.check_upgrade(previous, app, certificate)
-    gradle_root = repo / "app"
+    gradle_root = repo / "winlator"
     staging_root = gradle_root / "app" / "build" / "generated" / "pack-game"
     staging_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="input-", dir=staging_root) as temp:
@@ -693,7 +723,8 @@ def init_pack(argv):
     parser.add_argument("--app-id", help="stable Android application ID (default: new isolated ID)")
     parser.add_argument("--name", help="display name (default: project directory name)")
     parser.add_argument("--exe", help="Windows path, for example D:/Game/Game.exe")
-    parser.add_argument("--layout", choices=("drives", "payload"), default="drives")
+    parser.add_argument("--layout", choices=("app", "drives"), default="app",
+                        help="app creates game/ and overlay/ beside pack.json; drives creates a C:/D: project")
     args = parser.parse_args(argv)
     root = Path(os.path.abspath(args.project))
     pack_id = uuid.uuid4().hex
@@ -705,9 +736,10 @@ def init_pack(argv):
     directory_path(root)
     if any(name_key(p.name) == "pack.json" for p in root.iterdir()):
         raise PackError("pack.json already exists")
-    compact = args.layout == "payload"
-    if compact and any(name_key(p.name) == "payload" for p in root.iterdir()):
-        raise PackError("payload/ already exists, refusing to replace definitions")
+    compact = args.layout == "app"
+    if compact and any(name_key(p.name) in {"registry.json", "controls.json", "game", "overlay", "c", "d"}
+                       for p in root.iterdir()):
+        raise PackError("app inputs already exist, refusing to replace them")
     files = {} if compact else scan_drives(root)[0]
     entries = [windows_path(parts) for parts in files if parts[-1].lower().endswith(".exe")]
     if not args.exe and len(entries) > 1:
@@ -717,20 +749,18 @@ def init_pack(argv):
     parts = drive_parts(exe, "--exe")
     if not parts[-1].lower().endswith(".exe"):
         raise PackError("--exe must end with .exe")
-    config = {"schemaVersion": 1, "packId": pack_id,
-              "app": {"id": package, "name": name, "versionName": "1.0.0"},
-              "launch": {"exe": windows_path(parts)}}
     if compact:
         if parts[0] != "D":
-            raise PackError("layout=payload requires an EXE on D:")
-        config["layout"] = "payload"
-        source = root / "payload"
-        source.mkdir()
-        (source / "game").mkdir()
-        (source / "overlay").mkdir()
-        (source / "registry.json").write_text("[]\n", encoding="utf-8")
-        (source / "controls.json").write_text(json.dumps(DEFAULT_CONTROLS, indent=2) + "\n", encoding="utf-8")
+            raise PackError("game/ requires an EXE on D:")
+        config = {"name": name, "id": package, "version": "1.0.0", "exe": windows_path(parts)}
+        (root / "game").mkdir()
+        (root / "overlay").mkdir()
+        (root / "registry.json").write_text("[]\n", encoding="utf-8")
+        (root / "controls.json").write_text(json.dumps(DEFAULT_CONTROLS, indent=2) + "\n", encoding="utf-8")
     else:
+        config = {"schemaVersion": 1, "packId": pack_id,
+                  "app": {"id": package, "name": name, "versionName": "1.0.0"},
+                  "launch": {"exe": windows_path(parts)}}
         (root / parts[0]).mkdir(exist_ok=True)
         (root / "overlay").mkdir(exist_ok=True)
     with (root / "pack.json").open("x", encoding="utf-8") as stream:
@@ -738,7 +768,7 @@ def init_pack(argv):
         stream.write("\n")
     print(f"Created {root / 'pack.json'} (app.id={package}). Entry: {windows_path(parts)}")
     if not entries:
-        print("Copy the game into payload/game/." if compact else
+        print("Copy the game into game/." if compact else
               "Copy the game into the drive directory and confirm launch.exe before building.")
     return 0
 
@@ -751,7 +781,7 @@ def output_path(repo, root, requested, app, variant):
         filename = name_check(f"{app['id']}-{version}-{variant}.apk", "output filename")
         output = repo / 'output' / app['id'] / version / filename
     if (output.suffix.lower() != ".apk" or output.is_relative_to(root)
-            or output.is_relative_to(repo / "app/app/src")
+            or output.is_relative_to(repo / "winlator/app/src")
             or any(p.exists() or p.is_symlink() for p in pack_output.paths(output))):
         raise PackError("--output must be a new .apk file outside the input and Android source trees; "
                         "APK and report files cannot already exist")
@@ -772,8 +802,8 @@ def main(argv=None):
             print(f"pack-game init: {exc}", file=sys.stderr)
             return 1
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, nargs="?", default=Path(__file__).resolve().parent.parent,
-                        help="directory containing pack.json (default: repository root)")
+    parser.add_argument("project", type=Path, nargs="?", default=Path(__file__).resolve().parent.parent / "app",
+                        help="directory containing pack.json (default: repository app/)")
     parser.add_argument("--version", metavar="SEMVER", help="replace pack.json versions with this versionName and an automatic versionCode (e.g. 1.2.3)")
     parser.add_argument("--version-code", type=int, help="override Android versionCode (1..2100000000); use increasing codes for repeated prereleases or builds")
     mode = parser.add_mutually_exclusive_group()
@@ -787,6 +817,8 @@ def main(argv=None):
     try:
         root = Path(os.path.abspath(args.project))
         repo = Path(__file__).resolve().parent.parent
+        if root == repo:
+            root = repo / "app"
         if args.signing_env and (args.validate_only or args.variant != 'release'):
             raise PackError('--signing-env is only used to build release APKs')
         if args.previous_apk and args.variant != "release":
@@ -812,12 +844,12 @@ def main(argv=None):
                     stage_experimental_runtime(args.runtime_candidate, generated, repo, app["id"])
             elif app["id"] != APP_ID:
                 for path, expected in pack_runtime.PINNED.items():
-                    if file_sha256(repo / "app/app/src/main/assets" / path) != expected:
+                    if file_sha256(repo / "winlator/app/src/main/assets" / path) != expected:
                         raise PackError(f"unsupported runtime input at {path}")
                 print("Custom ID: pinned inputs verified. Relocation runs at build time (zstd, primary user only).")
-            print(f"Valid pack {pack.metadata['packId']} ({len(pack.files)} files) app.id={app['id']} {version_info}")
+            print(f"Valid pack {pack.metadata['packId']} ({len(pack.files)} files) app.id={app['id']} {version_info} icon={app['icon']}")
         else:
-            output = output_path(repo, pack.input_root, args.output, app, args.variant)
+            output = output_path(repo, root, args.output, app, args.variant)
             build_pack(repo, pack, args.variant, output, args.runtime_candidate, args.signing_env, previous)
             if app['id'] != APP_ID:
                 print('WARNING: isolated experimental runtime APK; primary user only, device boot is not verified')

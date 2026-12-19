@@ -37,6 +37,19 @@ def icon_pe(png):
 
 
 class PeIconTest(unittest.TestCase):
+    def test_ico_uses_largest_frame_and_checks_bounds(self):
+        large = pe_icon.default_icon()
+        small = large[:16] + struct.pack(">II", 16, 16) + large[24:]
+        def ico(offset):
+            return (struct.pack("<HHH", 0, 1, 2)
+                    + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, len(small), 38)
+                    + struct.pack("<BBBBHHII", 128, 128, 0, 0, 1, 32, len(large), offset)
+                    + small + large)
+        self.assertEqual(pe_icon.read_ico(ico(38 + len(small))), large)
+        self.assertEqual(pe_icon.read_ico(ico(0xffffffff)), small)
+        with self.assertRaisesRegex(ValueError, "ICO"):
+            pe_icon.read_ico(ico(0)[:37])
+
     def test_extract_png_resource_without_running_exe(self):
         png = pe_icon.default_icon()
         with tempfile.TemporaryDirectory() as tmp:

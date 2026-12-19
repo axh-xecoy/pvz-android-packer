@@ -21,14 +21,14 @@ class AndroidTools:
 
 
 def discover(repo, custom=False):
-    local = repo / "app/local.properties"
+    local = repo / "winlator/local.properties"
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
     if local.is_file():
         for line in local.read_text(encoding="utf-8-sig").splitlines():
             if line.strip().startswith("sdk.dir="):
                 sdk = line.split("=", 1)[1].strip().replace("\\:", ":").replace("\\\\", "\\")
     if not sdk:
-        raise ValueError("set ANDROID_HOME or sdk.dir in app/local.properties")
+        raise ValueError("set ANDROID_HOME or sdk.dir in winlator/local.properties")
     sdk = Path(sdk)
     exe = ".exe" if os.name == "nt" else ""
     home = os.environ.get("JAVA_HOME")
@@ -39,7 +39,7 @@ def discover(repo, custom=False):
     tools = AndroidTools(java, java.with_name("keytool" + exe), build / ("aapt2" + exe), build / "lib/apksigner.jar")
     required = [tools.java, tools.keytool, tools.aapt, tools.signer, sdk / "platforms/android-35/android.jar",
                 sdk / "ndk/24.0.8215888/source.properties", sdk / "cmake/3.22.1/bin" / ("cmake" + exe),
-                repo / "app/gradle/wrapper/gradle-wrapper.jar"]
+                repo / "winlator/gradle/wrapper/gradle-wrapper.jar"]
     missing = [str(path) for path in required if not path.is_file()]
     if custom and not shutil.which("zstd"):
         missing.append("zstd on PATH")

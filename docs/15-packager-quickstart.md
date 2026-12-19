@@ -2,22 +2,43 @@
 
 工具：`scripts/pack-game.py`。按现有仓库的 Android SDK/NDK 配置，使用 Python 3.10+ 和 Gradle 支持的 JDK（本机已验证 JDK 21）。路径可以包含空格；以当前仓库的实际路径为准。
 
-## 默认项目与四项自定义内容
+## 默认项目
 
-不传项目路径或指定仓库根目录时，工具读取根目录的 [pack.json](../pack.json)。该配置使用 `"layout": "payload"`。日常自定义内容放在同一目录中。
+不传项目路径、指定 `.` 或指定 `app` 时，在仓库根目录执行打包命令都会读取 [app/pack.json](../app/pack.json)。Android 工程在 `winlator/`，修改游戏配置无需进入该目录。
 
 ```text
-payload/
-├── game/            游戏本体，映射至 D:/PvZ
+app/
+├── pack.json        应用信息和游戏启动入口
+├── icon.ico         可选的桌面图标
+├── game/            游戏本体，当前映射至 D:/PvZ
 ├── overlay/         覆盖 Wine C 盘，空目录可省略
 ├── registry.json    注册表项数组
 └── controls.json    屏幕控件开关
 ```
 
-1. 在 `game/` 下直接放 `PlantsVsZombies.exe`、`main.pak`、`bass.dll`、`gdi42.dll` 和 `fonts/` 等运行文件。无需额外套一层 `PvZ/`。工具将目录挂到 `launch.cwd`，省略时用 `launch.exe` 的父目录。这个布局要求 EXE 在 D 盘的游戏目录内。
-2. 将 `a.txt` 放入 `payload/overlay/aaa/` 会部署为 `C:\aaa\a.txt`。覆盖规则见下文。两个输入目录根部的空文件 `.gitkeep` 只在 Git 中保留目录结构，打包时会跳过。
-3. [registry.json](../payload/registry.json) 顶层直接写数组，格式为下文示例中 `registry` 的值。没有预设时写 `[]`。此布局不接受在 `pack.json` 里重复声明注册表项。
-4. [controls.json](../payload/controls.json) 中的开关只接受 JSON 布尔值。删除某个开关或写成 `false` 都会隐藏对应控件。`{}` 会隐藏全部三个控件。新建项目时生成以下初始配置。
+新项目使用以下最小配置。也可以用 `init` 自动生成这个目录。
+
+```json
+{
+  "name": "我的游戏",
+  "id": "com.example.game",
+  "version": "1.0.0",
+  "exe": "D:/Game/Game.exe"
+}
+```
+
+- `id` 决定 Android 安装身份。新项目默认将它转为小写作为容器标识。已有独立标识的项目应保留 `packId`，例如本仓库的 `pvzhe-classic`。
+- `version` 为显示版本，可用 `--version` 替代。通常自动生成 Android 版本编号，需要手动递增时设置 `versionCode`。
+- `exe` 是容器内的启动路径。游戏工作目录 `cwd` 默认为 EXE 所在目录。可用 `screenSize` 和 `presentFlipInvert` 单独指定分辨率和方向。
+- `preset` 可省略。`pvz-classic` 同时启用经典杂交版性能参数与自动方向修正。
+- 在 `pack.json` 旁放置 `icon.ico` 即可自定义图标，打包器优先选择大尺寸、高色深的图像。没有 ICO 时自动从 EXE 提取，再无图标时使用默认图标。显式指定的 `icon` 相对路径优先级最高，支持 PNG 和 ICO。已放入的图标损坏时会报错。当前图标含 Windows 位图，需提前执行 `python -m pip install Pillow`。
+
+### 游戏和初始化文件
+
+1. 在 `game/` 下直接放 `PlantsVsZombies.exe`、`main.pak`、`bass.dll`、`gdi42.dll` 和 `fonts/` 等运行文件。无需额外套一层 `PvZ/`。工具将目录挂到 `cwd`，省略时用 `exe` 的父目录。这个布局要求 EXE 在 D 盘的游戏目录内。
+2. 将 `a.txt` 放入 `app/overlay/aaa/` 会部署为 `C:\aaa\a.txt`。覆盖规则见下文。两个输入目录根部的空文件 `.gitkeep` 只在 Git 中保留目录结构，打包时会跳过。
+3. [registry.json](../app/registry.json) 顶层直接写数组，格式为下文示例中 `registry` 的值。没有预设时写 `[]`。此布局不接受在 `pack.json` 里重复声明注册表项。
+4. [controls.json](../app/controls.json) 中的开关只接受 JSON 布尔值。删除某个开关或写成 `false` 都会隐藏对应控件。`{}` 会隐藏全部三个控件。新建项目时生成以下初始配置。
 
 ```json
 {
@@ -29,21 +50,21 @@ payload/
 
 `textInput` 控制右上角的输入按钮，关闭后仍可使用实体键盘。`wasd` 在左下角提供方向键，支持同时按住多个按键，失去焦点时释放。`fps` 控制左上角的帧率显示。两个 JSON 都在构建时读入，修改后需要重新打包。
 
-本仓库的 `runtime.tuning` 选用 `pvz-classic`，沿用旧版实测的 WineD3D 单线程提交、Box64 动态翻译和 Gladio 等待与异步刷新设置。其他游戏默认使用 `default`，可单独设置方向和性能选项。经典杂交版的注册表预设只适用于该游戏。
+本仓库的 `preset` 选用 `pvz-classic`，沿用旧版实测的 WineD3D 单线程提交、Box64 动态翻译和 Gladio 等待与异步刷新设置。其他游戏可省略此项。经典杂交版的注册表预设只适用于该游戏。
 
 ```powershell
 python scripts/pack-game.py --validate-only
 # 配置发布签名后构建。已有同版本发布记录时需递增 versionCode。
 python scripts/pack-game.py --variant release
 # 另建一个同样采用四项输入的独立项目
-python scripts/pack-game.py init 'D:\another-pack' --layout payload --exe 'D:/Game/Game.exe'
+python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 ```
 
 当前经典杂交版 3.20.1 的发布编号为 `6040006`。下次若发布 3.20.2，自动编号也为 `6040006`，需同时传入 `--version 3.20.2 --version-code 6040007` 或选择更大的可用编号。
 
 ## 首次初始化与版本更新
 
-以下规则适用于 `layout: "payload"`，部署发生在安装或覆盖升级后的第一次启动。用相同的安装 ID、签名和 `packId` 更新同一游戏，保持 `launch.cwd` 指向该游戏专用的 D 盘目录。
+以下规则适用于默认的 `app/` 结构，部署发生在安装或覆盖升级后的第一次启动。用相同的安装 ID、签名和 `packId` 更新同一游戏，保持 `cwd` 指向该游戏专用的 D 盘目录。
 
 | 输入 | 首次初始化 | 覆盖升级 |
 | --- | --- | --- |
@@ -61,7 +82,7 @@ python scripts/pack-game.py init 'D:\another-pack' --layout payload --exe 'D:/Ga
 在项目根目录执行 `pwsh -File scripts/check-env.ps1 -CustomId` 检查环境。只用旧包名时可以省略 `-CustomId`。也可运行 `python scripts/pack_android.py --custom-id`。
 
 ```powershell
-python scripts/pack-game.py init 'D:\my-pack' --name '我的游戏' --app-id com.example.game --exe 'D:/Game Folder/Game.exe'
+python scripts/pack-game.py init 'D:\my-pack' --layout drives --name '我的游戏' --app-id com.example.game --exe 'D:/Game Folder/Game.exe'
 ```
 
 `init` 只初始化一次，不覆盖已有配置。省略 `--app-id` 会生成一个独立安装 ID。已有 C/D 盘目录时会自动选取唯一 EXE，有多个时用 `--exe` 指定。空项目默认创建 D 盘目录并预填 `D:/Game.exe`。保留并备份生成的 `pack.json`，避免丢失稳定的 `packId` 和安装 ID。输入目录示例如下。
@@ -101,14 +122,14 @@ my-pack/
 ```
 
 - `D/` 是 D 盘内容，`C/` 只补充实际 Wine 前缀里的文件，`overlay/` 用于主动覆盖 C 盘文件。EXE 至少出现在一个盘里。无需 `main.pak`。
-- `app.icon` 可省略：从 `launch.exe` 的首个可用图标组提取最大分辨率图标，不会执行 EXE；无可用图标则使用中性默认图标。指定项目内 PNG 时始终优先使用它。若 EXE 只有 Windows 位图格式图标，自动转换需要 `python -m pip install Pillow`；内嵌 PNG 和无图标回退不需要该依赖。
+- `app.icon` 可选，支持项目内的 PNG 和 ICO。省略时依次尝试项目根目录的 `icon.ico`、游戏 EXE、默认图标。
 - 省略 `launch.cwd` 默认使用 EXE 所在目录。显式指定时必须是载荷中实际存在的目录；`args` 首版省略或留空。
 - 建议在首次发布前设置稳定的 `packId`，后续重命名游戏或 EXE 时保持此值不变。未提供时由应用名、ID 和入口路径派生，并不随版本或内容改变。
 - 从干净安装导出游戏目录，不放私人存档。工具拒绝非普通文件、符号链接、Windows 名称/大小写冲突和目录逃逸。它不运行 Windows 安装器。
 
 ## 文件覆盖和注册表预填
 
-传统布局将 `overlay/` 与 `pack.json` 放在同一目录。四项布局在下表所有输入路径前加 `payload/`。`init` 会创建这个目录，已有项目可以自行新建。它指向**本应用、本游戏容器的 Wine C 盘**，与游戏 EXE 的位置无关，不会写入电脑或其他应用。
+传统布局将 `overlay/` 与 `pack.json` 放在同一目录。默认项目在下表所有输入路径前加 `app/`。`init` 会创建这个目录，已有项目可以自行新建。它指向**本应用、本游戏容器的 Wine C 盘**，与游戏 EXE 的位置无关，不会写入电脑或其他应用。
 
 | 输入文件 | 启动后的位置 |
 | --- | --- |
@@ -119,7 +140,7 @@ my-pack/
 
 **仅首次初始化容器时应用 `overlay/`。** 同名文件会被替换。后续启动和升级均跳过整个覆盖目录。传统布局中的 `C/` 和 `D/` 为混合用途目录，仍按文件增量部署。不要用两个目录指向同一文件。路径不能越界或经过符号链接。只有显式的 `overlay/` 可以写入 Wine 的 `windows`，其中 `pack-launch.exe` 和 `pack-launch.dat` 由打包器保留。
 
-注册表项在启动游戏 EXE 前通过 Wine 的 Windows API 写入。传统布局在 `pack.json` 顶层增加如下字段，与 `app`、`launch` 同级。四项布局只将方括号及其内容写入 `payload/registry.json`。
+注册表项在启动游戏 EXE 前通过 Wine 的 Windows API 写入。传统布局在 `pack.json` 顶层增加如下字段，与 `app`、`launch` 同级。默认项目只将方括号及其内容写入 `app/registry.json`。
 
 ```json
 {
@@ -152,9 +173,9 @@ my-pack/
 
 ## 2D 和 3D 方向切换
 
-经典杂交版在软件复制帧和 3D 几何绘制帧上使用相反的垂直方向。该包建议配置 `"runtime": {"presentFlipInvert": "auto"}`。自动模式在 Gladio 上按实际绘制请求判断，3D 帧末尾即使又做了复制仍采用 3D 方向。空帧保持上次方向。其他游戏仍可省略该字段或保留原有布尔值。该选项不改变 Android 屏幕旋转设置，也不强制游戏开启 3D。
+经典杂交版在软件复制帧和 3D 几何绘制帧上使用相反的垂直方向。默认项目已由 `"preset": "pvz-classic"` 启用自动模式。传统布局可配置 `"runtime": {"presentFlipInvert": "auto"}`。自动模式在 Gladio 上按实际绘制请求判断，3D 帧末尾即使又做了复制仍采用 3D 方向。空帧保持上次方向。其他游戏仍可省略该字段或保留原有布尔值。该选项不改变 Android 屏幕旋转设置，也不强制游戏开启 3D。
 
-[经典杂交版 3.20.1 的实测配置](examples/classic/pack.json)只包含配置，入口为 `D:/PvZ/PlantsVsZombies.exe`。它还在首次初始化时预填该游戏的 `Test3D` 检测缓存，清除先前记录的 `Additive blend not supported.`。这组值仅针对这个游戏。已有独立安装包的项目请保留自己的 `app.id` 和 `packId`，按需合并 `runtime` 和 `registry`。
+[传统 C/D 布局下的经典杂交版 3.20.1 示例](examples/classic/pack.json)只包含配置，入口为 `D:/PvZ/PlantsVsZombies.exe`。它还在首次初始化时预填该游戏的 `Test3D` 检测缓存，清除先前记录的 `Additive blend not supported.`。这组值仅针对这个游戏。已有独立安装包的项目请保留自己的 `app.id` 和 `packId`，按需合并 `runtime` 和 `registry`。
 
 在 PLC110 上验证时，先在选项里关闭 3D 并确认，再重新勾选并确认，两次回到主菜单后文字均正向显示。Debug 日志的 `PackPresent` 分别记录了 `geometry=false` 和 `geometry=true`。将游戏切到后台并让进程重建后，从最近任务恢复也应保持正向。此配置使用版本号 `3.20.1` 和升级编号 `6040005`，复现这一版时直接使用配置中的版本字段。
 
@@ -169,7 +190,7 @@ python scripts/pack-game.py 'D:\my-pack' --version 3.20.1 --output 'D:\out\game-
 ```
 
 - 传入 `--version` 时，配置里的两个版本字段都可以省略。格式为 `主版本.次版本.修订号`，可加预发布标识和构建信息，如 `3.20.1-rc.1+build.5`。不接受 `v3.20.1`、`3.20` 或 `3.020.1`。
-- 不传 `--version` 时，使用 `app.versionName`。只写此字段时按 SemVer 自动编号。已有的 `versionName` 和 `versionCode` 组合仍可原样使用，包括旧版的 `"1.0"` 和 `1`。
+- 不传 `--version` 时，默认读取 `version`，传统布局读取 `app.versionName`。只写此字段时按 SemVer 自动编号。已有的 `versionName` 和 `versionCode` 组合仍可原样使用，包括旧版的 `"1.0"` 和 `1`。
 - 自动编号为 `2 × (主版本 × 1000000 + 次版本 × 1000 + 修订号)`，预发布版再加 1，正式版再加 2。主版本范围为 0–1049，次版本与修订号各为 0–999。超出范围时请指定 `--version-code`。
 - `--version-code` 优先级最高，取值为 1–2100000000。自动编号不区分同一基础版本的多个预发布标识，也忽略 `+构建信息`。例如 `3.20.1-rc.1` 和 `3.20.1-rc.2` 都会得到 6040003。连续发布时可为这两版及正式版分别指定 `--version-code 100`、`101`、`102`，前提是上次发布的编号小于 100。
 
@@ -214,7 +235,7 @@ python scripts/pack-game.py 'D:\my-pack' --variant debug --output 'D:\out\my-gam
 
 ## 自定义安装 ID（当前支持范围）
 
-- `app.id` 对应 Gradle 的 `applicationId`，是系统用于区分安装的包名。打包器读取它后自动选择运行时。`com.winlator` 直接复用原归档，其他 ID 在临时目录自动生成并完整校验迁移副本。
+- `id`（传统布局中的 `app.id`）对应 Gradle 的 `applicationId`，是系统用于区分安装的包名。打包器读取它后自动选择运行时。`com.winlator` 直接复用原归档，其他 ID 在临时目录自动生成并完整校验迁移副本。
 - 源码中的 `namespace com.winlator`、Java 类名、Manifest 中的 Activity 和 `Java_com_winlator_…` 等 JNI 符号互相引用。全局替换可能使系统找不到类或原生函数。修改安装 ID 时保留这些引用。
 - `packId` 是游戏载荷的标识，独立于安装包名。更新版本时保持不变。
 - 单独预检自定义 ID 会检查 ID 格式、长度和 8 个源归档哈希。若同时提供 `--runtime-candidate`，会进一步验证该候选包全部内容。自动迁移在构建时执行。校验失败会停止打包，不会回退到旧包名。
@@ -224,8 +245,8 @@ python scripts/pack-game.py 'D:\my-pack' --variant debug --output 'D:\out\my-gam
 以下是可选的手工流程，适合复用已有迁移目录。
 
 ```powershell
-python scripts/stage-runtime-relocation.py app/app/src/main/assets artifacts/packager-relocation/xecoy-candidate --application-id com.xecoy.pvzhe
-# 先把打包输入中的 app.id 设为 com.xecoy.pvzhe，再生成全新的输出文件。
+python scripts/stage-runtime-relocation.py winlator/app/src/main/assets artifacts/packager-relocation/xecoy-candidate --application-id com.xecoy.pvzhe
+# 先把打包输入中的 id（传统布局为 app.id）设为 com.xecoy.pvzhe，再生成全新的输出文件。
 python scripts/pack-game.py 'D:\my-pack' --runtime-candidate artifacts/packager-relocation/xecoy-candidate --output 'D:\out\my-game-debug.apk'
 # Release 用自己的 .env 或签名环境变量；后续更新使用同一密钥。
 python scripts/pack-game.py 'D:\my-pack' --runtime-candidate artifacts/packager-relocation/xecoy-candidate --variant release --output 'D:\out\my-game-release.apk'

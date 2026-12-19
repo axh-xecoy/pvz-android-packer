@@ -1,13 +1,15 @@
 # ---- 仅保存配置示例，游戏和覆盖文件留在本机 ----
-/payload/*
-!/payload/registry.json
-!/payload/controls.json
-!/payload/game/
-!/payload/overlay/
-/payload/game/*
-/payload/overlay/*
-!/payload/game/.gitkeep
-!/payload/overlay/.gitkeep
+/app/*
+!/app/pack.json
+!/app/icon.ico
+!/app/registry.json
+!/app/controls.json
+!/app/game/
+!/app/overlay/
+/app/game/*
+/app/overlay/*
+!/app/game/.gitkeep
+!/app/overlay/.gitkeep
 
 # ---- 本机环境 ----
 local.properties
@@ -26,11 +28,11 @@ __pycache__/
 # ---- Gradle / Android 构建产物 ----
 .gradle/
 build/
-/app/.gradle/
-/app/build/
-/app/app/build/
-/app/local.properties
-/app/captures/
+/winlator/.gradle/
+/winlator/build/
+/winlator/app/build/
+/winlator/local.properties
+/winlator/captures/
 *.apk
 *.aab
 *.idsig
@@ -40,7 +42,7 @@ output/
 # ---- IDE ----
 .idea/
 *.iml
-/app/.idea/
+/winlator/.idea/
 
 # ---- 临时 ----
 *.log

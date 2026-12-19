@@ -40,7 +40,7 @@
 ## 已知取舍
 
 - `targetSdk 28` 不能上架 Google Play（无所谓，本来就上不了）。
-- 上游 `app` 是子模块，工程根在 `app/`，Android module 在 `app/app/`，构建命令要在 `app/` 下执行。
+- Android 工程根在 `winlator/`，模块在 `winlator/app/`，Gradle 构建命令在 `winlator/` 下执行。
 - 本仓库用**部分克隆**拉取，`wine_addons/`（280 MB 的 gecko/mono msi）与
   `installable_components/`（40 MB）被 sparse-checkout 排除，构建不需要它们。
   若日后需要：`git sparse-checkout set --no-cone '/*'`。

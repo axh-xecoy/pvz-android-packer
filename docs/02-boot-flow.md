@@ -1,7 +1,7 @@
 # 02 · 启动链路与改造点
 
 > 路径均相对于仓库根 `pvzhe-for-android/`。
-> Android 工程根 = `app/`（子模块），模块目录 = `app/app/`。
+> Android 工程根 = `winlator/`，模块目录 = `winlator/app/`。
 
 ## 目标链路
 
@@ -18,7 +18,7 @@ Launcher（桌面图标）
 
 ## 上游契约（不要改，直接用）
 
-`app/app/src/main/java/com/winlator/ShortcutsFragment.java`：
+`winlator/app/src/main/java/com/winlator/ShortcutsFragment.java`：
 
 ```java
 Intent intent = new Intent(activity, XServerDisplayActivity.class);
@@ -34,16 +34,16 @@ activity.startActivity(intent);
 
 | # | 文件 | 改动 | 阶段 |
 | --- | --- | --- | --- |
-| 1 | `app/app/src/main/AndroidManifest.xml` | `MainActivity` 去掉 LAUNCHER；新增 `BootActivity` 为唯一入口；删 `XrActivity` | P0 |
-| 2 | `app/app/src/main/java/com/winlator/boot/BootActivity.java` | 新写：Splash + 就绪检查 + 直启 | P0 |
-| 3 | `app/app/src/main/java/com/winlator/boot/Provisioner.java` | 新写：解包 rootfs / 建容器 / 装游戏 / 生成快捷方式 / 写标记 | P0 |
-| 4 | `app/app/src/main/java/com/winlator/container/ContainerManager.java` | 增加 `createPresetContainer()`，绕过新建容器对话框 | P0 |
-| 5 | `app/app/src/main/res/values/strings.xml` | 品牌替换（含 `app_name`） | P1 |
-| 6 | `app/app/src/main/res/mipmap-*` | 换图标（源：`E:\Work\pvzHE\icon\`，旧包 `pack/res/mipmap-*`） | P1 |
+| 1 | `winlator/app/src/main/AndroidManifest.xml` | `MainActivity` 去掉 LAUNCHER；新增 `BootActivity` 为唯一入口；删 `XrActivity` | P0 |
+| 2 | `winlator/app/src/main/java/com/winlator/boot/BootActivity.java` | 新写：Splash + 就绪检查 + 直启 | P0 |
+| 3 | `winlator/app/src/main/java/com/winlator/boot/Provisioner.java` | 新写：解包 rootfs / 建容器 / 装游戏 / 生成快捷方式 / 写标记 | P0 |
+| 4 | `winlator/app/src/main/java/com/winlator/container/ContainerManager.java` | 增加 `createPresetContainer()`，绕过新建容器对话框 | P0 |
+| 5 | `winlator/app/src/main/res/values/strings.xml` | 品牌替换（含 `app_name`） | P1 |
+| 6 | `winlator/app/src/main/res/mipmap-*` | 换图标（源：`E:\Work\pvzHE\icon\`，旧包 `pack/res/mipmap-*`） | P1 |
 | 7 | `ContainersFragment` / `ShortcutsFragment` / `SettingsFragment` / `InputControlsFragment` / `ControlsEditorActivity` / `AboutDialog` | **删除**（连同 layout / menu 资源） | P1 |
 | 8 | `XServerDisplayActivity` | 去掉"容器设置 / 任务管理器 / 输入编辑器"入口；返回键改为退出确认 | P1 |
-| 9 | `app/app/src/main/assets/pvzhe/game/` | 游戏载荷（gitignore），首次解到 `D:\PvZ` | P0 |
-| 10 | `app/app/src/main/assets/pvzhe/pvz.icp` | PvZ 专用触控配置 | P2 |
+| 9 | `winlator/app/src/main/assets/pvzhe/game/` | 游戏载荷（gitignore），首次解到 `D:\PvZ` | P0 |
+| 10 | `winlator/app/src/main/assets/pvzhe/pvz.icp` | PvZ 专用触控配置 | P2 |
 | 11 | `services/ForegroundService` + `BootActivity` | 保活策略：切后台不销毁容器 | P2 |
 | 12 | `BootActivity` | watchdog：进程消失自动重进 + 日志落盘 | P2 |
 

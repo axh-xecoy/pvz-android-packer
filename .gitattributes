@@ -1,6 +1,7 @@
 # Keep the Android wrapper executable by POSIX shells and runtime inputs byte-exact.
-app/gradlew text eol=lf
-app/app/src/main/assets/** -text
-app/app/src/main/jniLibs/** -text
+winlator/gradlew text eol=lf
+winlator/app/src/main/assets/** -text
+winlator/app/src/main/jniLibs/** -text
 *.exe -text
+*.ico -text
 *.tzst -text

@@ -17,7 +17,7 @@ $sysroot = Join-Path $CrossRoot 'sysroot'
 $lib = Join-Path $sysroot 'usr\aarch64-linux-gnu\lib'
 # The generated protocol requires the bundled newer core declarations.
 # The NDK supplies only the missing Vulkan platform headers via quote lookup.
-$vulkanHeaders = Join-Path $repo 'app\app\src\main\cpp\vortekrenderer\include'
+$vulkanHeaders = Join-Path $repo 'winlator\app\src\main\cpp\vortekrenderer\include'
 $vulkanPlatformHeaders = Join-Path $Ndk 'toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\include\vulkan'
 if (-not $Output) { $Output = Join-Path $repo 'artifacts\packager-relocation\portable-vortek\libvulkan_vortek.so' }
 foreach ($required in @($clang, "$lib\libc.so.6", "$lib\libc_nonshared.a", "$sysroot\usr\include\X11\Xlib.h")) {

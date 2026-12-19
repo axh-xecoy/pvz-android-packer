@@ -2,9 +2,9 @@
 
 ## 当前打包环境
 
-克隆主仓库即可获得 Android、Gladio 和 Vortek 源码。项目根目录是唯一的 Git 工作目录，Gradle 工程位于 `app/`。运行时资产按原始字节检出，便于校验和复用迁移归档。
+克隆主仓库即可获得 Android、Gladio 和 Vortek 源码。项目根目录是唯一的 Git 工作目录，Gradle 工程位于 `winlator/`。运行时资产按原始字节检出，便于校验和复用迁移归档。
 
-准备 Python 3.10+ 和 JDK 21，将 `JAVA_HOME` 指向 JDK。设置 `ANDROID_HOME` 或在 `app/local.properties` 中指定 `sdk.dir`。使用 SDK Manager 安装以下组件。自定义安装 ID 还需要 PATH 中的 `zstd`。
+准备 Python 3.10+ 和 JDK 21，将 `JAVA_HOME` 指向 JDK。设置 `ANDROID_HOME` 或在 `winlator/local.properties` 中指定 `sdk.dir`。使用 SDK Manager 安装以下组件。自定义安装 ID 还需要 PATH 中的 `zstd`。
 
 ```powershell
 sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;24.0.8215888"
@@ -16,7 +16,7 @@ pwsh -File scripts/check-env.ps1 -CustomId
 ## 旧版 PvZ 构建
 
 ```powershell
-Set-Location app
+Set-Location winlator
 .\gradlew.bat :app:assembleDebug
 # 当前目录下的产物为 app\build\outputs\apk\debug\app-debug.apk
 ```
@@ -27,11 +27,11 @@ Set-Location app
 
 ```
 BUILD SUCCESSFUL in 56s
-app/app/build/outputs/apk/debug/app-debug.apk   150.2 MB
+winlator/app/build/outputs/apk/debug/app-debug.apk   150.2 MB
 package=com.winlator  versionName=11.2  targetSdk=28  arm64-v8a
 ```
 
-踩到的坑（已修复，见 `app/gradle.properties`）：
+踩到的坑（已修复，见 `winlator/gradle.properties`）：
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |

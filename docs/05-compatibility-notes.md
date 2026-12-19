@@ -63,7 +63,7 @@ wine/box64 + 重新生成 ld.so.cache）。这就是"自研栈"路线的入场�
 
 Android 15+ 会检查 ELF 的 `p_align`。NDK 24 默认 4 KB → 启动弹"不符合 16 KB 对齐"。
 
-- 已修：`app/src/main/cpp/CMakeLists.txt` 加 `add_link_options(-Wl,-z,max-page-size=16384)`，
+- 已修：`winlator/app/src/main/cpp/CMakeLists.txt` 加 `add_link_options(-Wl,-z,max-page-size=16384)`，
   自家 5 个 target 全部变成 16384
 - 未修：`jniLibs` 里**预编译**的第三方库（pulseaudio、fluidsynth、glib 等）仍是 4096
 - 影响面：该弹窗**只在 debuggable 应用上出现**，release 包不弹

@@ -84,7 +84,7 @@ def extract_icon(path):
                 if zero != 0 or kind != 1 or not 0 < count <= 256 or len(group) < 6 + 14 * count:
                     continue
                 frames = [group[6+i*14:20+i*14] for i in range(count)]
-                frames.sort(key=lambda x: ((x[0] or 256) * (x[1] or 256), struct.unpack_from('<H', x, 6)[0]), reverse=True)
+                frames.sort(key=_quality, reverse=True)
                 for frame in frames:
                     expected, key = struct.unpack_from('<IH', frame, 8)
                     candidates = list(resources(icons.get(key, 0)))
@@ -93,38 +93,67 @@ def extract_icon(path):
                         if expected != length:
                             continue
                         image = rva(icon_addr, length)
-                        width, height = frame[0] or 256, frame[1] or 256
-                        if image.startswith(PNG):
-                            if len(image) >= 24 and struct.unpack_from('>II', image, 16) == (width, height):
-                                return image
-                            continue
-                        # Check bitmap dimensions before handing an untrusted DIB to a decoder.
-                        if len(image) < 12:
-                            continue
-                        dib_size, = struct.unpack_from('<I', image)
-                        if dib_size == 12:
-                            dib_width, dib_height = struct.unpack_from('<HH', image, 4)
-                        elif 40 <= dib_size <= len(image):
-                            dib_width, dib_height = struct.unpack_from('<ii', image, 4)
-                        else:
-                            continue
-                        if (dib_width, abs(dib_height)) != (width, height * 2):
-                            continue
-                        try:
-                            from PIL import Image
-                        except ImportError as exc:
-                            raise ValueError('EXE icon uses a Windows bitmap; install Pillow or supply app.icon') from exc
-                        ico = struct.pack('<HHH', 0, 1, 1) + frame[:12] + struct.pack('<I', 22) + image
-                        try:
-                            with Image.open(io.BytesIO(ico)) as decoded:
-                                if decoded.size != (width, height):
-                                    continue
-                                output = io.BytesIO()
-                                decoded.convert('RGBA').save(output, 'PNG')
-                                return output.getvalue()
-                        except (OSError, ValueError, SyntaxError, struct.error):
-                            continue
+                        png = _decode_frame(frame, image)
+                        if png is not None:
+                            return png
     return None
+
+
+def _quality(frame):
+    return (frame[0] or 256) * (frame[1] or 256), struct.unpack_from('<H', frame, 6)[0]
+
+
+def read_ico(data):
+    """Read the largest usable frame, preferring greater color depth on ties."""
+    if len(data) < 6:
+        raise ValueError('truncated ICO header')
+    reserved, kind, count = struct.unpack_from('<HHH', data)
+    end = 6 + 16 * count
+    if reserved or kind != 1 or not 1 <= count <= 256 or end > len(data):
+        raise ValueError('invalid ICO directory')
+    frames = [data[i:i + 16] for i in range(6, end, 16)]
+    for frame in sorted(frames, key=_quality, reverse=True):
+        size, offset = struct.unpack_from('<II', frame, 8)
+        if not 0 < size <= MAX_ENTRY or offset < end or offset + size > len(data):
+            continue
+        png = _decode_frame(frame, data[offset:offset + size])
+        if png is not None:
+            return png
+    raise ValueError('no usable ICO image')
+
+
+def _decode_frame(frame, image):
+    width, height = frame[0] or 256, frame[1] or 256
+    if image.startswith(PNG):
+        if len(image) >= 24 and struct.unpack_from('>II', image, 16) == (width, height):
+            return image
+        return None
+    # Check bitmap dimensions before handing an untrusted DIB to a decoder.
+    if len(image) < 12:
+        return None
+    dib_size, = struct.unpack_from('<I', image)
+    if dib_size == 12:
+        dib_width, dib_height = struct.unpack_from('<HH', image, 4)
+    elif 40 <= dib_size <= len(image):
+        dib_width, dib_height = struct.unpack_from('<ii', image, 4)
+    else:
+        return None
+    if (dib_width, abs(dib_height)) != (width, height * 2):
+        return None
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError('Windows bitmap icon requires Pillow (python -m pip install Pillow)') from exc
+    ico = struct.pack('<HHH', 0, 1, 1) + frame[:12] + struct.pack('<I', 22) + image
+    try:
+        with Image.open(io.BytesIO(ico)) as decoded:
+            if decoded.size != (width, height):
+                return None
+            output = io.BytesIO()
+            decoded.convert('RGBA').save(output, 'PNG')
+            return output.getvalue()
+    except (OSError, ValueError, SyntaxError, struct.error):
+        return None
 
 
 def default_icon():

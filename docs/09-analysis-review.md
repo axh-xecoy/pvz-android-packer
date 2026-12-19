@@ -8,7 +8,7 @@
 
 `BOX64_NODYNAREC` 是禁用动态块的**地址范围**，不是布尔值。v0.4.4 的 `parseRange()` 遇到不包含 `-` 的值直接返回。因此 `BOX64_NODYNAREC=1` 并未证明切换为解释器；不能据此推导“32 位代码没有 dynarec 收益”。真正全局开关是 `BOX64_DYNAREC=0`。
 
-来源：[官方 USAGE](https://github.com/ptitSeb/box64/blob/v0.4.4/docs/USAGE.md#box64_nodynarec)、[env.c](https://github.com/ptitSeb/box64/blob/v0.4.4/src/tools/env.c)。本地[启动器](<../app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java#L185-L215>)默认显式启用 dynarec，之后才应用外部环境覆盖。以后对照必须保留有效设置日志、检查 rc 覆盖，不能只记录写入的参数。
+来源：[官方 USAGE](https://github.com/ptitSeb/box64/blob/v0.4.4/docs/USAGE.md#box64_nodynarec)、[env.c](https://github.com/ptitSeb/box64/blob/v0.4.4/src/tools/env.c)。本地[启动器](<../winlator/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java#L185-L215>)默认显式启用 dynarec，之后才应用外部环境覆盖。以后对照必须保留有效设置日志、检查 rc 覆盖，不能只记录写入的参数。
 
 `BOX64_PROFILE=fastest` 也不是充分对照：profile 通过 `SET_BOX64ENV_IF_EMPTY` 填默认值，而本地 Performance 已显式设置多项参数，未必被 profile 改动。不能把这次“无变化”当作排除翻译成本的证据。
 
@@ -69,13 +69,13 @@ PC 落在宿主 libc 只能定位当前系统调用入口，不能确定 guest �
 
 ## 3. 代码确认的同步成本与统计边界
 
-1. [服务端请求循环](<../app/app/src/main/cpp/gladiorenderer/src/gl_context.c#L237-L241>)先 `gl_recv()` 完整收包，再开始请求计时；环等待/收包成本不计入 `gl ms`。计时是 CPU 侧分派墙钟，不是 GPU 时间，因此低 `gl ms` 不足以排除 IPC 或图形关键路径。
+1. [服务端请求循环](<../winlator/app/src/main/cpp/gladiorenderer/src/gl_context.c#L237-L241>)先 `gl_recv()` 完整收包，再开始请求计时；环等待/收包成本不计入 `gl ms`。计时是 CPU 侧分派墙钟，不是 GPU 时间，因此低 `gl ms` 不足以排除 IPC 或图形关键路径。
 2. [客户端 busyWait](<../gladio/include/events.h#L88-L94>)先 `thrd_yield()`，达到阈值后每轮 `usleep(100)`；默认阈值500。服务端也有同类循环，阈值64。环并不是纯通知式等待；高频 yield/短睡和跨线程握手值得优先量化，但还不能直接归因观察到的 pselect6。
 3. glXSwapBuffers、glGetTexImage 存在持客户端全局锁发请求并同步等回复的路径。低服务端负载仍可能意味着客户端在等待多个细粒度同步点。
-4. [swap 统计位置](<../app/app/src/main/cpp/gladiorenderer/src/gl_context.c#L272-L294>)是服务端请求处理点/计数，不是显示器呈现时间；`swap n` 应称 swap 处理次数，近似吞吐，不应无条件称最终屏幕 FPS。
-5. [copyFromReadBuffer](<../app/app/src/main/java/com/winlator/renderer/Texture.java#L162-L167>)调用 `glCopyTexImage2D`，不是第二次 GPU→CPU 全帧回读。应描述为 GPU framebuffer→texture 拷贝。
+4. [swap 统计位置](<../winlator/app/src/main/cpp/gladiorenderer/src/gl_context.c#L272-L294>)是服务端请求处理点/计数，不是显示器呈现时间；`swap n` 应称 swap 处理次数，近似吞吐，不应无条件称最终屏幕 FPS。
+5. [copyFromReadBuffer](<../winlator/app/src/main/java/com/winlator/renderer/Texture.java#L162-L167>)调用 `glCopyTexImage2D`，不是第二次 GPU→CPU 全帧回读。应描述为 GPU framebuffer→texture 拷贝。
 6. `rd` 实际是 GLRenderer.onDrawFrame 回调次数；`rdms` 是这些回调总耗时，并非回读次数、并非每帧平均值，也不覆盖回调结束后框架的 EGL swap。
-7. [PerfLog](<../app/app/src/main/java/com/pvzhe/hybrid/PerfLog.java#L174-L192>)按 cmdline contains + 最大累计 ticks 选 PID，不保证身份精确，读取异常又返回零；必须输出 PID、启动时间和读取成功状态。`swap n` 等计数也未除以实际 dt；周期约1秒而非严格1秒。
+7. [PerfLog](<../winlator/app/src/main/java/com/pvzhe/hybrid/PerfLog.java#L174-L192>)按 cmdline contains + 最大累计 ticks 选 PID，不保证身份精确，读取异常又返回零；必须输出 PID、启动时间和读取成功状态。`swap n` 等计数也未除以实际 dt；周期约1秒而非严格1秒。
 
 ## 4. 下一轮优先级：先测什么，满足什么条件才动手
 

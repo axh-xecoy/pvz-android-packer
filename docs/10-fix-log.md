@@ -29,8 +29,8 @@ adb -s 192.168.0.102:34499 shell "run-as com.winlator simpleperf record --in-app
 
 ## 2. 观测修复：已构建并部署
 
-- [PerfLog](<../app/app/src/main/java/com/pvzhe/hybrid/PerfLog.java>)输出实际dt、游戏PID/starttime/utime/stime，读取失败使用N/A；现场能够正确识别新游戏PID25598，原`game=0`误导已消除。
-- [服务端](<../app/app/src/main/cpp/gladiorenderer/src/gl_context.c>)增加完整收包墙钟recv_n/recv_ms、请求线程CPU req_cpu_ms，修正“抖动排除锁帧”注释。recv含空闲且跨周期长等待归入返回周期，不能当作CPU。
+- [PerfLog](<../winlator/app/src/main/java/com/pvzhe/hybrid/PerfLog.java>)输出实际dt、游戏PID/starttime/utime/stime，读取失败使用N/A；现场能够正确识别新游戏PID25598，原`game=0`误导已消除。
+- [服务端](<../winlator/app/src/main/cpp/gladiorenderer/src/gl_context.c>)增加完整收包墙钟recv_n/recv_ms、请求线程CPU req_cpu_ms，修正“抖动排除锁帧”注释。recv含空闲且跨周期长等待归入返回周期，不能当作CPU。
 - 两轮Debug APK构建成功，源/目标Java8弃用与既有原生告警未阻断构建。
 
 ## 3. 实验A：关闭 WineD3D command-stream threading
@@ -59,7 +59,7 @@ adb -s 192.168.0.102:34499 shell "run-as com.winlator simpleperf record --in-app
 
 ## 5. 实验B：私有静态资源缓存（进行中）
 
-新增 `container.gameStorage=private`，默认仍external。代码位于[配置画像](<../app/app/src/main/java/com/pvzhe/hybrid/GameProfile.java>)、[资源准备](<../app/app/src/main/java/com/pvzhe/hybrid/Provisioner.java>)。
+新增 `container.gameStorage=private`，默认仍external。代码位于[配置画像](<../winlator/app/src/main/java/com/pvzhe/hybrid/GameProfile.java>)、[资源准备](<../winlator/app/src/main/java/com/pvzhe/hybrid/Provisioner.java>)。
 
 只复制EXE/main.pak、可选bass/gdi42 DLL及fonts到应用内部files/game，原件不删除，env/config/perf/libGL和userdata不复制，Wine前缀不变。按size+mtime跳过已有缓存，临时文件同步后原子替换，失败报错，不静默回退。
 

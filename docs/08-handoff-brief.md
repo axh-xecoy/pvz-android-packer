@@ -224,7 +224,7 @@ pc = 0x6fd2584854  →  6fd24a0000-6fd262b0000 r-xp  .../usr/lib/libc.so.6  (+0x
 | **gladio 客户端源码（x86，跑在 guest 里）** | `E:\Work\pvzHE\pvzhe-for-android\gladio`（`src/main.c`、`src/gl_calls.c`、`src/ring_buffer.c`、`include/events.h`、`build.sh`） |
 | 性能/架构文档 | `E:\Work\pvzHE\pvzhe-for-android\docs`（`07-performance.md`、`08-handoff-brief.md`） |
 | 截图与抓包产物 | `E:\Work\pvzHE\pvzhe-for-android\artifacts` |
-| Java 侧关键文件 | `app\app\src\main\java\com\pvzhe\hybrid\{BootActivity,Provisioner,GameProfile,PerfLog,RenderModeBadge}.java`、`com\winlator\xserver\extensions\GLXExtension.java`、`com\winlator\XServerDisplayActivity.java` |
+| Java 侧关键文件 | `winlator\app\src\main\java\com\pvzhe\hybrid\{BootActivity,Provisioner,GameProfile,PerfLog,RenderModeBadge}.java`、`com\winlator\xserver\extensions\GLXExtension.java`、`com\winlator\XServerDisplayActivity.java` |
 | 交叉编译临时区（编 aarch64 版 libGL 用） | `E:\Work\pvzHE\gladio-build`（`debs/`、`sysroot/`、`stubs/libc.so`、`build/libGL.so.1.7.0`、`libGL.orig.so` 备份） |
 | 原始 PC 游戏目录 | `E:\Work\pvzHE\Game\植物大战僵尸杂交版v3.20.1` |
 

@@ -154,6 +154,25 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(manifest['app']['icon'], '@default')
         self.assertEqual((generated / 'res/drawable-nodpi/pack_app_icon.png').read_bytes(), packer.pe_icon.default_icon())
 
+    def test_icon_ico_overrides_exe_and_removal_restores_exe(self):
+        from test_pe_icon import icon_pe
+        del self.config["app"]["icon"]
+        self.write_config()
+        exe_png = packer.pe_icon.default_icon()
+        self.exe.write_bytes(icon_pe(exe_png))
+        ico = self.root / "icon.ico"
+        png = png_bytes()
+        ico.write_bytes(struct.pack("<HHHBBBBHHII", 0, 1, 1, 1, 1, 0, 0, 1, 32, len(png), 22) + png)
+        for folder, expected, source in [("with-ico", png, "icon.ico"), ("without-ico", exe_png, "@exe")]:
+            dest = self.temp / folder
+            manifest = packer.stage_pack(packer.validate_pack(self.root), dest)
+            self.assertEqual(manifest["app"]["icon"], source)
+            self.assertEqual((dest / "res/drawable-nodpi/pack_app_icon.png").read_bytes(), expected)
+            ico.unlink(missing_ok=True)
+        ico.write_bytes(b"not an icon")
+        with self.assertRaisesRegex(packer.PackError, "icon.ico"):
+            packer.validate_pack(self.root)
+
     def test_presentation_flip_accepts_boolean_or_auto(self):
         for value in (True, False, "auto"):
             self.config['runtime']['presentFlipInvert'] = value
@@ -165,14 +184,21 @@ class PackGameTest(unittest.TestCase):
             with self.assertRaisesRegex(packer.PackError, 'presentFlipInvert'):
                 packer.validate_pack(self.root)
 
-    def test_classic_example_uses_auto_flip_and_one_time_registry_defaults(self):
-        example = SCRIPT.parent.parent / "docs/examples/classic/pack.json"
-        self.config = json.loads(example.read_text(encoding="utf-8"))
+    def test_classic_preset_uses_auto_flip_and_one_time_registry_defaults(self):
+        self.config = {"name": "Classic", "id": "com.xecoy.pvzhe", "packId": "pvzhe-classic",
+                       "version": "1.0.0", "exe": "D:/PvZ/PlantsVsZombies.exe", "preset": "pvz-classic"}
         self.write_config()
-        game = self.root / "D/PvZ"
+        registry = [{"key": r"HKCU\Software\PopCap\PlantsVsZombies\Test3D", "name": "FailureReason",
+                     "type": "REG_SZ", "value": ""}]
+        (self.root / "registry.json").write_text(json.dumps(registry), encoding="utf-8")
+        (self.root / "controls.json").write_text(json.dumps(packer.DEFAULT_CONTROLS), encoding="utf-8")
+        game = self.root / "game"
         game.mkdir()
         (game / "PlantsVsZombies.exe").write_bytes(executable_bytes())
         metadata = packer.validate_pack(self.root, "com.xecoy.pvzhe").metadata
+        self.assertEqual(metadata["packId"], "pvzhe-classic")
+        self.assertEqual(metadata["launch"]["cwd"], "D:/PvZ")
+        self.assertEqual(metadata["runtime"]["tuning"], "pvz-classic")
         self.assertEqual(metadata["runtime"]["presentFlipInvert"], "auto")
         self.assertTrue(all("mode" not in item for item in metadata["registry"]))
         defaults = {item["name"]: item["value"] for item in metadata["registry"]}
@@ -324,20 +350,23 @@ class PackGameTest(unittest.TestCase):
 
     def test_init_selects_only_exe_and_never_replaces_config(self):
         (self.root / "pack.json").unlink()
-        command = ["init", str(self.root), "--app-id", "game.test"]
+        command = ["init", str(self.root), "--layout", "drives", "--app-id", "game.test"]
         self.assertEqual(packer.main(command), 0)
         config = json.loads((self.root / "pack.json").read_text(encoding="utf-8"))
         self.assertEqual(config["launch"]["exe"], "D:/游戏 Files/Game.EXE")
         self.assertEqual(packer.main(command), 1)
         self.assertEqual(packer.validate_pack(self.root, "game.test").metadata["packId"], config["packId"])
 
-    def test_payload_layout_round_trip_with_controls_and_registry(self):
+    def test_app_layout_round_trip_with_controls_and_registry(self):
         project = self.temp / "Compact"
-        command = ["init", str(project), "--layout", "payload", "--app-id", "game.test",
+        command = ["init", str(project), "--app-id", "game.test",
                    "--exe", "D:/PvZ/Game.exe"]
         self.assertEqual(packer.main(command), 0)
-        source = project / "payload"
-        self.assertEqual({p.name for p in source.iterdir()}, {"game", "overlay", "registry.json", "controls.json"})
+        source = project
+        self.assertEqual({p.name for p in source.iterdir()},
+                         {"game", "overlay", "registry.json", "controls.json", "pack.json"})
+        config = json.loads((project / "pack.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(config), {"id", "name", "version", "exe"})
         (source / "game/.gitkeep").touch()
         (source / "overlay/.gitkeep").touch()
         (source / "game/Game.exe").write_bytes(executable_bytes())
@@ -349,10 +378,13 @@ class PackGameTest(unittest.TestCase):
         rows = [dict(key=r"HKCU\Software\Game", name="test", type="REG_DWORD", value=1)]
         (source / "registry.json").write_text(json.dumps(rows), encoding="utf-8")
         pack = packer.validate_pack(project, "game.test")
-        self.assertEqual(pack.input_root, source)
         doc = packer.stage_pack(pack, self.temp / "compact-staged")
         self.assertEqual(doc["controls"], controls)
         self.assertEqual(doc["layout"], "payload")
+        self.assertEqual(doc["packId"], "game.test")
+        self.assertEqual(doc["app"]["versionCode"], 2000002)
+        updated = packer.validate_pack(project, "game.test", version="1.1.0")
+        self.assertEqual(updated.metadata["app"]["versionCode"], 2002002)
         self.assertEqual(doc["registry"], rows)
         self.assertEqual(doc["overlays"], ["C/a.txt"])
         self.assertEqual([f["path"] for f in doc["files"]], ["C/a.txt", "D/PvZ/Game.exe", "D/PvZ/fonts/x.ttf"])
@@ -363,9 +395,9 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(packer.main(command), 1)
         self.assertEqual(json.loads((source / "controls.json").read_text(encoding="utf-8-sig")), controls)
 
-    def test_payload_rejects_invalid_definitions(self):
-        self.config["layout"] = "payload"
-        source = self.root / "payload"
+    def test_app_rejects_invalid_definitions(self):
+        self.config = {"id": "com.winlator", "name": "游戏", "version": "1.0.0", "exe": "D:/Game/game.exe"}
+        source = self.root
         (source / "game").mkdir(parents=True)
         (source / "game/game.exe").write_bytes(executable_bytes())
         (source / "registry.json").write_text("[]", encoding="utf-8")
@@ -382,12 +414,12 @@ class PackGameTest(unittest.TestCase):
                          {"wasd": True, "textInput": False, "fps": False})
         self.config["registry"] = []
         self.write_config()
-        with self.assertRaisesRegex(packer.PackError, "registry.json"):
+        with self.assertRaisesRegex(packer.PackError, "registry"):
             packer.validate_pack(self.root)
         del self.config["registry"]
-        self.config["launch"]["cwd"] = "D:/Other"
+        self.config["cwd"] = "D:/Other"
         self.write_config()
-        with self.assertRaisesRegex(packer.PackError, "launch.cwd"):
+        with self.assertRaisesRegex(packer.PackError, "cwd"):
             packer.validate_pack(self.root)
 
     def test_classic_tuning_is_opt_in(self):
@@ -402,14 +434,14 @@ class PackGameTest(unittest.TestCase):
 
     def test_init_empty_and_multiple_executables(self):
         empty = self.temp / "New"
-        self.assertEqual(packer.main(["init", str(empty)]), 0)
+        self.assertEqual(packer.main(["init", str(empty), "--layout", "drives"]), 0)
         spec = json.loads((empty / "pack.json").read_text(encoding="utf-8"))
         self.assertTrue((empty / "D").is_dir())
         self.assertTrue((empty / "overlay").is_dir())
         self.assertTrue(packer.pack_runtime.alias_for(spec["app"]["id"]))
         (self.root / "pack.json").unlink()
         (self.game / "install.exe").write_bytes(executable_bytes())
-        self.assertEqual(packer.main(["init", str(self.root)]), 1)
+        self.assertEqual(packer.main(["init", str(self.root), "--layout", "drives"]), 1)
         self.assertFalse((self.root / "pack.json").exists())
 
     def test_custom_application_id_validate_only(self):
@@ -441,7 +473,7 @@ class PackGameTest(unittest.TestCase):
     def test_explicit_variant_output_with_mock_gradle(self):
         output = self.temp / "requested.apk"
         repo = self.temp / "repo"
-        artifacts = repo / "app" / "app" / "build" / "outputs" / "apk" / "debug"
+        artifacts = repo / "winlator" / "app" / "build" / "outputs" / "apk" / "debug"
         pack = packer.validate_pack(self.root)
         launcher = repo / 'scripts/pack-smoke/pack-launch.exe'
         launcher.parent.mkdir(parents=True)
@@ -477,7 +509,7 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(json.loads(report.read_text())["sha256"], sha)
         self.assertFalse(packer.release_history(repo, identity).exists())
         self.assertEqual(output.read_bytes(), (artifacts / "app-debug.apk").read_bytes())
-        self.assertFalse(list((repo / "app" / "app" / "build" / "generated" / "pack-game").iterdir()))
+        self.assertFalse(list((repo / "winlator" / "app" / "build" / "generated" / "pack-game").iterdir()))
 
     def test_corrupt_apk_payload_fails_hash_verification(self):
         generated = self.temp / "generated"
