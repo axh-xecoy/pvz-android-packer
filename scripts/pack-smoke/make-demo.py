@@ -88,7 +88,7 @@ def main():
     spec = {
         "schemaVersion": 1, "packId": "packager-smoke",
         "app": {"id": a.application_id, "name": ("离线打包演示" if a.application_id == "com.winlator" else "离线打包 · 迁移测试"),
-                "icon": "icon.png", "versionCode": a.version, "versionName": f"{a.version}.0"},
+                "icon": "icon.png", "versionCode": a.version, "versionName": f"{a.version}.0.0"},
         "launch": {"exe": "D:/离线 演示/启动测试.exe", "cwd": "C:/ProgramData/PackSmoke", "args": []},
     }
     (a.output / "pack.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

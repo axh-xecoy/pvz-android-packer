@@ -5,10 +5,12 @@
 **打包入口是 [pack-game.py](scripts/pack-game.py)，不是旧版构建脚本。** 在项目根目录打开 PowerShell，先准备一个包含 `pack.json` 和 `D/`（或 `C/`）的输入目录，然后运行：
 
 ```powershell
-python .\scripts\pack-game.py 'D:\my-game-pack' --validate-only
+python .\scripts\pack-game.py 'D:\my-game-pack' --version 1.2.3 --validate-only
 New-Item -ItemType Directory -Force 'D:\apk-out' | Out-Null
-python .\scripts\pack-game.py 'D:\my-game-pack' --output 'D:\apk-out\my-game.apk'
+python .\scripts\pack-game.py 'D:\my-game-pack' --version 1.2.3 --output 'D:\apk-out\my-game-1.2.3.apk'
 ```
+
+`--version` 接受 SemVer，自动生成 Android 的 `versionCode`，仅对本次打包生效。连续发布同一版本的多个候选包时，用 `--version-code` 指定递增编号。不传参数仍可沿用 `pack.json` 中的版本。详见[版本号与升级](docs/15-packager-quickstart.md#版本号与升级)。
 
 默认包名是 `com.winlator`，**不要覆盖手机上的同名稳定版**。要并存安装，用 [自定义 ID 流程](docs/15-packager-quickstart.md#自定义安装-id当前支持范围)。[完整配置示例、图标自动提取与 Release 签名说明](docs/15-packager-quickstart.md)。旧 PvZ 构建另见 [PVZHE.md](PVZHE.md)。
 

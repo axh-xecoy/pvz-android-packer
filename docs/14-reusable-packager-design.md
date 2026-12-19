@@ -22,7 +22,7 @@ my-game/
     "id": "com.xecoy.pvzhe",
     "name": "示例游戏",
     "icon": "icon.png",
-    "versionName": "1.0",
+    "versionName": "1.0.0",
     "versionCode": 1
   },
   "launch": {

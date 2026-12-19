@@ -25,6 +25,12 @@ import pack_signing
 APP_ID = "com.winlator"
 PROFILE = "wined3d-gladio"
 PACK_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,95}")
+SEMVER = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+MAX_VERSION_CODE = 2_100_000_000
 DOS_DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]")
 WINDOWS_INVALID = set('<>:"/\\|?*')
 LAUNCH_METACHARS = set("';&%!^$`()")
@@ -241,7 +247,38 @@ def validate_icon_png(data):
     raise PackError("app.icon is not a structurally valid PNG (maximum dimensions 4096x4096)")
 
 
-def validate_pack(root, expected_app_id=APP_ID):
+def checked_version_code(code):
+    if type(code) is not int or not 1 <= code <= MAX_VERSION_CODE:
+        raise PackError(f"versionCode must be an integer from 1 to {MAX_VERSION_CODE}")
+    return code
+
+
+def resolve_version(app, version, version_code):
+    # Keep legacy name/code pairs intact. A CLI version replaces the pair so
+    # a stale code in pack.json cannot silently follow a new release.
+    if version is None:
+        if "versionName" not in app:
+            raise PackError("provide --version MAJOR.MINOR.PATCH or app.versionName")
+        version = safe_text(app["versionName"], "app.versionName")
+        if version_code is not None or "versionCode" in app:
+            return version, checked_version_code(version_code if version_code is not None else app["versionCode"])
+
+    match = SEMVER.fullmatch(version)
+    if not match or any(part.isdigit() and len(part) > 1 and part.startswith("0")
+                        for part in (match[4] or "").split(".")):
+        raise PackError("expected SemVer MAJOR.MINOR.PATCH, e.g. 1.2.3 or 1.2.3-rc.1+build.5")
+    if version_code is not None:
+        return version, checked_version_code(version_code)
+
+    major, minor, patch, prerelease = match.groups()
+    if len(major) > 4 or int(major) > 1049 or len(minor) > 3 or len(patch) > 3:
+        raise PackError("automatic versionCode supports up to 1049.999.999; pass --version-code")
+    # Two positive codes per core version, prerelease before stable.
+    core = int(major) * 1_000_000 + int(minor) * 1_000 + int(patch)
+    return version, 2 * core + (1 if prerelease else 2)
+
+
+def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=None):
     directory_path(root)
     config = resolve_relative_file(root, ("pack.json",), "pack.json")
     if config.name != "pack.json":
@@ -251,13 +288,11 @@ def validate_pack(root, expected_app_id=APP_ID):
     closed_object(raw, "pack.json", ("schemaVersion", "app", "launch"), ("packId", "runtime"))
     if type(raw["schemaVersion"]) is not int or raw["schemaVersion"] != 1:
         raise PackError("schemaVersion must be 1")
-    app = closed_object(raw["app"], "app", ("id", "name", "versionCode", "versionName"), ("icon",))
+    app = closed_object(raw["app"], "app", ("id", "name"), ("icon", "versionCode", "versionName"))
     if app["id"] != expected_app_id:
         raise PackError(f"app.id must be {expected_app_id} for the selected runtime")
     safe_text(app["name"], "app.name")
-    safe_text(app["versionName"], "app.versionName")
-    if type(app["versionCode"]) is not int or not 1 <= app["versionCode"] <= 2100000000:
-        raise PackError("app.versionCode must be an integer from 1 to 2100000000")
+    app["versionName"], app["versionCode"] = resolve_version(app, version, version_code)
     icon = None
     if "icon" in app:
         icon = resolve_relative_file(root, relative_parts(app["icon"], "app.icon"), "app.icon")
@@ -534,6 +569,8 @@ def build_pack(repo, pack, variant, output, runtime_candidate=None, signing_file
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path, help="input directory containing pack.json and optional C/ and D/")
+    parser.add_argument("--version", metavar="SEMVER", help="replace pack.json versions with this versionName and an automatic versionCode (e.g. 1.2.3)")
+    parser.add_argument("--version-code", type=int, help="override Android versionCode (1..2100000000); use increasing codes for repeated prereleases or builds")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--validate-only", action="store_true", help="validate input, without staging or running Gradle")
     mode.add_argument("--output", type=Path, help="new .apk output path (must not already exist)")
@@ -555,14 +592,19 @@ def main(argv=None):
         if args.runtime_candidate and args.validate_only:
             raise PackError('--runtime-candidate requires an explicit output')
         expected_id = experimental_runtime_profile(args.runtime_candidate)['applicationId'] if args.runtime_candidate else APP_ID
-        pack = validate_pack(root, expected_id)
+        pack = validate_pack(root, expected_id, version=args.version, version_code=args.version_code)
+        app = pack.metadata["app"]
+        version_info = f"versionName={app['versionName']} versionCode={app['versionCode']}"
+        if args.version and args.version_code is None and ("-" in args.version or "+" in args.version):
+            print("Note: automatic codes do not distinguish prerelease labels or build metadata. "
+                  "Use --version-code for successive builds of the same core version.", file=sys.stderr)
         if args.validate_only:
-            print(f"Valid pack {pack.metadata['packId']} ({len(pack.files)} files)")
+            print(f"Valid pack {pack.metadata['packId']} ({len(pack.files)} files) {version_info}")
         else:
             build_pack(repo, pack, args.variant, output, args.runtime_candidate, args.signing_env)
             if args.runtime_candidate:
                 print('WARNING: isolated experimental runtime APK; device boot is not verified')
-            print(f"APK: {output}")
+            print(f"APK: {output} ({version_info})")
     except (ValueError, OSError, zipfile.BadZipFile, KeyError, RecursionError, subprocess.CalledProcessError) as exc:
         print(f"pack-game: {exc}", file=sys.stderr)
         return 1

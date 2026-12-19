@@ -25,8 +25,7 @@ my-pack/
     "id": "com.winlator",
     "name": "我的游戏",
     "icon": "icon.png",
-    "versionCode": 1,
-    "versionName": "1.0"
+    "versionName": "1.0.0"
   },
   "launch": {
     "exe": "D:/Game Folder/Game.exe",
@@ -44,6 +43,23 @@ my-pack/
 - 省略 `launch.cwd` 默认使用 EXE 所在目录。显式指定时必须是载荷中实际存在的目录；`args` 首版省略或留空。
 - 建议在首次发布前设置稳定的 `packId`，后续重命名游戏或 EXE 时保持此值不变。未提供时由应用名、ID 和入口路径派生，并不随版本或内容改变。
 - 从干净安装导出游戏目录，不放私人存档。工具拒绝非普通文件、符号链接、Windows 名称/大小写冲突和目录逃逸。它不运行 Windows 安装器。
+
+## 版本号与升级
+
+`--version` 指定本次 APK 的 SemVer 版本，原样写入 Android 的 `versionName` 和包内清单，同时重新计算 `versionCode`。这会覆盖输入配置里的两个版本字段，不改写源文件，也不改变 `packId`。先用 `--validate-only` 查看实际生效的两个值。
+
+```powershell
+python scripts/pack-game.py 'D:\my-pack' --version 3.20.1 --validate-only
+# versionName=3.20.1 versionCode=6040004
+python scripts/pack-game.py 'D:\my-pack' --version 3.20.1 --output 'D:\out\game-3.20.1.apk'
+```
+
+- 传入 `--version` 时，配置里的两个版本字段都可以省略。格式为 `主版本.次版本.修订号`，可加预发布标识和构建信息，如 `3.20.1-rc.1+build.5`。不接受 `v3.20.1`、`3.20` 或 `3.020.1`。
+- 不传 `--version` 时，使用 `app.versionName`。只写此字段时按 SemVer 自动编号。已有的 `versionName` 和 `versionCode` 组合仍可原样使用，包括旧版的 `"1.0"` 和 `1`。
+- 自动编号为 `2 × (主版本 × 1000000 + 次版本 × 1000 + 修订号)`，预发布版再加 1，正式版再加 2。主版本范围为 0–1049，次版本与修订号各为 0–999。超出范围时请指定 `--version-code`。
+- `--version-code` 优先级最高，取值为 1–2100000000。自动编号不区分同一基础版本的多个预发布标识，也忽略 `+构建信息`。例如 `3.20.1-rc.1` 和 `3.20.1-rc.2` 都会得到 6040003。连续发布时可为这两版及正式版分别指定 `--version-code 100`、`101`、`102`，前提是上次发布的编号小于 100。
+
+打包器不记录发布历史。覆盖升级前请确认 `versionCode` 大于上次发布值，尤其是从手动编号切换到自动编号时。保持应用 ID、签名密钥和 `packId` 一致。
 
 ## 生成 APK
 

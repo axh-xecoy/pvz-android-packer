@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import struct
@@ -97,6 +98,52 @@ class PackGameTest(unittest.TestCase):
         self.write_config()
         self.assertEqual(packer.validate_pack(self.root).metadata["packId"], "example.release-1")
 
+    def test_semver_overrides_both_fields_and_preserves_identity(self):
+        before = packer.validate_pack(self.root).metadata
+        original = (self.root / "pack.json").read_bytes()
+        version = "3.20.1-rc.1+build.005"
+        output = self.temp / "demo.apk"
+        with patch.object(packer, "build_pack") as build, patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            self.assertEqual(packer.main([str(self.root), "--version", version, "--output", str(output)]), 0)
+            self.assertIn(f"versionName={version} versionCode=6040003", stdout.getvalue())
+        staged = packer.stage_pack(build.call_args.args[1], self.temp / "staged")
+        self.assertEqual(staged["app"], {**before["app"], "versionName": version, "versionCode": 6040003})
+        self.assertEqual(staged["packId"], before["packId"])
+        self.assertEqual((self.root / "pack.json").read_bytes(), original)
+
+    def test_versions_can_come_entirely_from_cli(self):
+        app = self.config["app"]
+        del app["versionName"], app["versionCode"]
+        self.write_config()
+        with self.assertRaisesRegex(packer.PackError, "--version"):
+            packer.validate_pack(self.root)
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            self.assertEqual(packer.main([str(self.root), "--validate-only", "--version", "1.2.3",
+                                          "--version-code", "42"]), 0)
+            self.assertIn("versionName=1.2.3 versionCode=42", stdout.getvalue())
+        app["versionName"] = "1.2.3"
+        self.write_config()
+        self.assertEqual(packer.validate_pack(self.root).metadata["app"]["versionCode"], 2004008)
+
+    def test_version_code_order_and_limits(self):
+        for version, code in [("0.0.0-alpha", 1), ("0.0.0", 2), ("0.0.1-0", 3), ("0.0.1+001", 4),
+                              ("1.999.999", 4000000), ("2.0.0-01a", 4000001), ("1049.999.999", 2100000000)]:
+            self.assertEqual(packer.resolve_version({}, version, None), (version, code))
+        for version in ("1050.0.0", "1.1000.0", "1.0.1000"):
+            with self.assertRaisesRegex(packer.PackError, "--version-code"):
+                packer.resolve_version({}, version, None)
+            self.assertEqual(packer.resolve_version({}, version, 10), (version, 10))
+        for code in (0, -1, 2100000001):
+            with self.assertRaisesRegex(packer.PackError, "versionCode"):
+                packer.resolve_version({}, "1.2.3", code)
+        self.assertEqual(packer.resolve_version(self.config["app"], None, 7), ("1.0", 7))
+
+    def test_invalid_semver_rejected_even_with_explicit_code(self):
+        for value in ("", "1.0", "v1.2.3", "1.02.3", "1.2.3-01", "1.2.3-rc.01", "1.2.3-",
+                      "1.2.3-rc..1", "1.2.3+", "1.2.3+build.", "1.2.3+foo_bar", "1.2.３", "1.2.3\n"):
+            with self.subTest(value=value), self.assertRaisesRegex(packer.PackError, "SemVer"):
+                packer.resolve_version(self.config["app"], value, 7)
+
     def test_icon_is_optional_and_neutral_fallback_is_staged(self):
         del self.config['app']['icon']
         self.write_config()
@@ -131,7 +178,8 @@ class PackGameTest(unittest.TestCase):
     def test_args_id_and_versions_fail_closed(self):
         for obj, key, value in (("launch", "args", ["foo"]), ("launch", "args", ""), ("launch", "args", None),
                                 ("app", "id", "org.example.game"), ("app", "versionCode", True),
-                                ("app", "versionCode", 2100000001), ("runtime", "screenSize", "9999x2"),
+                                ("app", "versionCode", 2100000001), ("app", "versionCode", None),
+                                ("runtime", "screenSize", "9999x2"),
                                 ("runtime", "screenSize", "0x12"), ("runtime", "profile", "other")):
             with self.subTest(value=value):
                 old = self.config[obj].get(key)
