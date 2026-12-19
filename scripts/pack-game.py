@@ -225,7 +225,8 @@ def controls_config(values):
     for key, value in values.items():
         if type(value) is not bool:
             raise PackError(f"controls.json: {key} must be a boolean")
-    return {**DEFAULT_CONTROLS, **values}
+    # The file describes the complete current layout. Removing a key hides it.
+    return {key: values.get(key, False) for key in DEFAULT_CONTROLS}
 
 
 def registry_entries(rows):
@@ -234,7 +235,7 @@ def registry_entries(rows):
     result, seen = [], set()
     for i, row in enumerate(rows):
         field = f"registry[{i}]"
-        closed_object(row, field, ("key", "name", "type", "value"), ("mode",))
+        closed_object(row, field, ("key", "name", "type", "value"))
         key = safe_text(row["key"], field + ".key")
         hive, _, subkey = key.partition("\\")
         hive = {"HKEY_CURRENT_USER": "HKCU", "HKEY_LOCAL_MACHINE": "HKLM"}.get(hive.upper(), hive.upper())
@@ -248,9 +249,6 @@ def registry_entries(rows):
         if identity in seen or len(name.encode("utf-16le")) > 510:
             raise PackError(f"{field} duplicate or oversized registry value name")
         seen.add(identity)
-        mode = row.get("mode", "once")
-        if mode not in ("once", "missing", "always"):
-            raise PackError(f"{field}.mode must be once, missing or always")
         if kind == "REG_DWORD":
             if type(value) is not int or not 0 <= value <= 0xffffffff:
                 raise PackError(f"{field}.value must be an unsigned 32-bit integer")
@@ -259,7 +257,7 @@ def registry_entries(rows):
                 raise PackError(f"{field}.value must be a string of up to 4096 UTF-16 units without NUL")
         else:
             raise PackError(f"{field}.type must be REG_SZ, REG_EXPAND_SZ or REG_DWORD")
-        result.append({**row, "key": hive + "\\" + subkey, "mode": mode})
+        result.append({**row, "key": hive + "\\" + subkey})
     return result
 
 
@@ -430,6 +428,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
     if "registry" in raw:
         metadata["registry"] = registry_entries(raw["registry"])
     if layout == "payload":
+        metadata["layout"] = "payload"
         metadata["controls"] = controls
     if overlays:
         metadata["overlays"] = ["/".join(parts) for parts in sorted(overlays)]

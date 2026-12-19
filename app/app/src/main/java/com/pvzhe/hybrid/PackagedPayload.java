@@ -36,7 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Validated Phase 1 payload and conservative, private C:/D: deployment. */
+/** Validated APK inputs deployed inside the application's private Wine container. */
 final class PackagedPayload {
     static final String ASSET_DIR = "packaged";
     private static final String MANIFEST = "pack.json";
@@ -56,8 +56,9 @@ final class PackagedPayload {
     final boolean textInput, wasd, fps;
     private final String manifestSha256;
     private final List<Entry> files;
-    private final Set<String> overlays = new HashSet<>();
+    private final List<Entry> initialFiles = new ArrayList<>();
     private final String registry;
+    private final boolean payloadLayout;
 
     static boolean exists(Context context) {
         try {
@@ -118,12 +119,17 @@ final class PackagedPayload {
                 "runtime.screenSize 超出范围");
 
         JSONObject launch = manifest.getJSONObject("launch");
+        payloadLayout = "payload".equals(manifest.optString("layout"));
         require(launch.getJSONArray("args").length() == 0, "Phase 1 不支持 launch.args");
         exe = launchPath(string(launch, "exe"));
         require(fold(exe).endsWith(".exe"), "launch.exe 必须是 EXE 文件");
         cwd = launch.has("cwd") ? launchPath(string(launch, "cwd")) : exe.substring(0, exe.lastIndexOf('/'));
+        if (payloadLayout) {
+            require(cwd.startsWith("D") && exe.startsWith(cwd + "/"), "游戏目录必须位于 D 盘并包含启动文件");
+        }
 
         files = new ArrayList<>();
+        Set<String> overlays = new HashSet<>();
         if (manifest.has("overlays")) {
             JSONArray values = manifest.getJSONArray("overlays");
             for (int i = 0; i < values.length(); i++) {
@@ -138,6 +144,9 @@ final class PackagedPayload {
             JSONObject item = entries.getJSONObject(i);
             String path = string(item, "path");
             require(path.startsWith("C/") || path.startsWith("D/"), "非法载荷盘符: " + path);
+            if (payloadLayout) {
+                require(path.startsWith(cwd + "/") || overlays.contains(path), "文件在游戏目录和覆盖范围之外");
+            }
             String[] parts = path.split("/", -1);
             if ("C".equals(parts[0]) && "windows".equals(fold(parts[1]))) {
                 require(overlays.contains(path) && !fold(path).matches("c/windows/pack-launch[.](exe|dat)"),
@@ -156,7 +165,9 @@ final class PackagedPayload {
                 require(previous == null || (previous.equals(prefix) && !previousType && !leaf),
                         "载荷路径重复或存在大小写/文件目录冲突: " + path);
             }
-            files.add(new Entry(path, fingerprint(item)));
+            Entry entry = new Entry(path, fingerprint(item));
+            if (overlays.contains(path)) initialFiles.add(entry);
+            else files.add(entry);
         }
         for (String path : overlays) {
             require(path.equals(spellings.get(fold(path))) && Boolean.TRUE.equals(isFile.get(fold(path))),
@@ -177,13 +188,12 @@ final class PackagedPayload {
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.getJSONObject(i);
             String key = string(row, "key"), name = string(row, "name");
-            String kind = string(row, "type"), mode = string(row, "mode");
+            String kind = string(row, "type");
             require(key.startsWith("HKCU\\") || key.startsWith("HKLM\\"), "注册表根键无效");
             String subkey = key.substring(5);
             require(!subkey.isEmpty() && subkey.length() <= 255 && !subkey.endsWith("\\")
                     && !subkey.startsWith("\\") && !subkey.contains("\\\\") && !subkey.contains("/")
                     && name.length() <= 255 && key.indexOf(0) < 0 && name.indexOf(0) < 0, "注册表路径无效");
-            require(mode.equals("once") || mode.equals("missing") || mode.equals("always"), "注册表写入模式无效");
             String value;
             if ("REG_DWORD".equals(kind)) {
                 long number = integer(row, "value");
@@ -194,12 +204,8 @@ final class PackagedPayload {
                 value = string(row, "value");
                 require(value.length() <= 4096 && value.indexOf(0) < 0, "注册表字符串无效");
             }
-            String identity = packId + '\0' + fold(key) + '\0' + fold(name);
-            require(seen.add(identity), "注册表值重复");
-            String data = kind + '\0' + value + '\0' + mode;
-            out.append(key).append('\0').append(name).append('\0').append(data).append('\0')
-                    .append(hex(newDigest().digest(identity.getBytes(StandardCharsets.UTF_8)))).append('\0')
-                    .append(hex(newDigest().digest(data.getBytes(StandardCharsets.UTF_8)))).append('\0');
+            require(seen.add(fold(key) + '\0' + fold(name)), "注册表值重复");
+            out.append(key).append('\0').append(name).append('\0').append(kind).append('\0').append(value).append('\0');
         }
         return out.toString();
     }
@@ -265,7 +271,7 @@ final class PackagedPayload {
 
     /** The caller passes the actual container prefix, after the template and common DLLs are installed. */
     void deploy(Context context, File d, File container, int containerId, Provisioner.Progress progress)
-            throws IOException, JSONException {
+            throws IOException, JSONException, android.content.pm.PackageManager.NameNotFoundException {
         Paths paths = new Paths();
         File wine = paths.directory(checkedContainerRoot(context, container, containerId), ".wine", false);
         File c = paths.directory(wine, "drive_c", false);
@@ -274,7 +280,8 @@ final class PackagedPayload {
         require(stateType == 0 || stateType == OsConstants.S_IFREG, "载荷部署记录不是普通文件");
         String previousText = "";
         JSONObject previousFiles = new JSONObject();
-        boolean sameContainer = false;
+        long apkUpdate = context.getPackageManager().getPackageInfo(appId, 0).lastUpdateTime;
+        PayloadUpdate update = PayloadUpdate.INITIALIZE;
         if (stateType != 0) {
             try (InputStream in = new FileInputStream(state)) {
                 previousText = readText(in, MAX_STATE);
@@ -282,31 +289,79 @@ final class PackagedPayload {
             JSONObject previous = parseJson(previousText);
             require(integer(previous, "schemaVersion") == 1 && packId.equals(string(previous, "packId")),
                     "载荷部署记录不匹配");
-            sameContainer = integer(previous, "containerId") == containerId;
-            previousFiles = previous.getJSONObject("files");
+            update = PayloadUpdate.decide(integer(previous, "containerId") == containerId,
+                    manifestSha256.equals(previous.optString("manifestSha256")),
+                    apkUpdate == previous.optLong("apkUpdate", -1));
+            if (!payloadLayout && previous.has("files")) previousFiles = previous.getJSONObject("files");
         }
 
-        // A case-only rename on the build host must not re-apply an overlay
-        // over a player-edited file in an existing Wine directory.
-        Map<String, JSONObject> oldOverlays = new HashMap<>();
-        if (sameContainer && !overlays.isEmpty()) {
-            java.util.Iterator<String> names = previousFiles.keys();
-            while (names.hasNext()) {
-                String path = names.next();
-                JSONObject previous = previousFiles.getJSONObject(path);
-                if (previous.optBoolean("overlay")) oldOverlays.put(fold(path), previous);
+        if (payloadLayout && update != PayloadUpdate.RESTART) {
+            // Resolve the parent without creating or traversing the old game itself.
+            File target = paths.resolve(c, d, cwd, true, false);
+            update.replaceGame(d.getParentFile(), target,
+                    stage -> stageGame(context.getAssets(), stage, progress), PackagedPayload::publish);
+            paths = new Paths(); // Never reuse directory listings across an exchange.
+        }
+        for (Entry entry : update.overlays(initialFiles)) {
+            File target = paths.resolve(c, d, entry.path, true, true);
+            int kind = type(target);
+            require(kind == 0 || kind == OsConstants.S_IFREG, "覆盖目标不是普通文件: " + entry.path);
+            install(context.getAssets(), entry, target, null, kind != 0);
+            paths.remember(target);
+        }
+        JSONObject installed = payloadLayout ? null :
+                deployDrives(context, paths, c, d, update, previousFiles, progress);
+        File workDir = paths.resolve(c, d, cwd, false, cwd.startsWith("C/"));
+        require(type(workDir) == OsConstants.S_IFDIR, "启动工作目录无效: " + cwd);
+        require(type(paths.resolve(c, d, exe, true, exe.startsWith("C/"))) == OsConstants.S_IFREG,
+                "启动文件不存在: " + exe);
+        File windows = paths.directory(c, "windows", false);
+        try (InputStream launcher = context.getAssets().open(ASSET_DIR + "/pack-launch.exe")) {
+            writeLauncherFile(paths.child(windows, "pack-launch.exe"), launcher);
+        }
+        File configFile = paths.child(windows, "pack-launch.dat");
+        require(type(configFile) == 0 || type(configFile) == OsConstants.S_IFREG, "启动配置路径无效");
+        byte[] launchConfig = update.launchData(exeDos(), cwdDos(), registry, configFile);
+        require(exeDos().length() < 4096 && cwdDos().length() < 4096, "Windows 启动路径过长");
+        try (InputStream config = new java.io.ByteArrayInputStream(launchConfig)) {
+            writeLauncherFile(configFile, config);
+        }
+
+        JSONObject next = new JSONObject();
+        next.put("schemaVersion", 1);
+        next.put("packId", packId);
+        next.put("manifestSha256", manifestSha256);
+        next.put("apkUpdate", apkUpdate);
+        next.put("containerId", containerId);
+        if (installed != null) next.put("files", installed);
+        String nextText = next.toString();
+        if (!nextText.equals(previousText)) {
+            File temporary = File.createTempFile(".pack-state-", ".tmp", state.getParentFile());
+            try {
+                try (FileOutputStream out = new FileOutputStream(temporary)) {
+                    out.write(nextText.getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
+                rename(temporary, state);
+            } finally {
+                cleanUp(temporary);
             }
         }
+    }
+
+    // The separate C/ and D/ layout supports mixed-use drives, not a dedicated game root.
+    private JSONObject deployDrives(Context context, Paths paths, File c, File d, PayloadUpdate update,
+                                    JSONObject previousFiles, Provisioner.Progress progress)
+            throws IOException, JSONException {
         JSONObject installed = new JSONObject();
         int processed = 0;
         int lastPercent = 90;
         for (Entry entry : files) {
-            boolean overlay = overlays.contains(entry.path);
-            File target = paths.resolve(c, d, entry.path, true, overlay);
-            JSONObject previousEntry = overlay ? oldOverlays.get(fold(entry.path)) : previousFiles.optJSONObject(entry.path);
+            File target = paths.resolve(c, d, entry.path, true, false);
+            JSONObject previousEntry = previousFiles.optJSONObject(entry.path);
             Fingerprint prior = previousEntry == null ? null : fingerprint(previousEntry);
             JSONObject oldOwner = previousEntry == null ? null : previousEntry.optJSONObject("owned");
-            Fingerprint owned = oldOwner != null && (entry.path.charAt(0) == 'D' || sameContainer)
+            Fingerprint owned = oldOwner != null && (entry.path.charAt(0) == 'D' || update != PayloadUpdate.INITIALIZE)
                     ? fingerprint(oldOwner) : null;
 
             int kind = type(target);
@@ -314,10 +369,6 @@ final class PackagedPayload {
             if (kind == 0) {
                 install(context.getAssets(), entry, target, null);
                 paths.remember(target);
-                owned = entry.expected;
-            } else if (overlay && previousEntry == null) {
-                // Explicit first overlay replaces a template file. Later upgrades still protect saves.
-                install(context.getAssets(), entry, target, null, true);
                 owned = entry.expected;
             } else if (!entry.expected.same(prior)) {
                 if (owned != null && !entry.expected.same(owned) && owned.matchesFile(target)) {
@@ -337,7 +388,6 @@ final class PackagedPayload {
             // An unchanged declaration never triggers an overwrite. Keep the last deployed hash so
             // a future update can tell untouched payload from user-modified files on demand.
             JSONObject record = entry.expected.toJson();
-            if (overlay) record.put("overlay", true);
             if (owned != null) record.put("owned", owned.toJson());
             installed.put(entry.path, record);
 
@@ -350,36 +400,20 @@ final class PackagedPayload {
                 lastPercent = percent;
             }
         }
-        File workDir = paths.resolve(c, d, cwd, false, cwd.startsWith("C/"));
-        require(type(workDir) == OsConstants.S_IFDIR, "启动工作目录无效: " + cwd);
-        File windows = paths.directory(c, "windows", false);
-        try (InputStream launcher = context.getAssets().open(ASSET_DIR + "/pack-launch.exe")) {
-            writeLauncherFile(paths.child(windows, "pack-launch.exe"), launcher);
-        }
-        byte[] launchConfig = (exeDos() + '\0' + cwdDos() + '\0' + registry).getBytes(StandardCharsets.UTF_16LE);
-        require(exeDos().length() < 4096 && cwdDos().length() < 4096, "Windows 启动路径过长");
-        try (InputStream config = new java.io.ByteArrayInputStream(launchConfig)) {
-            writeLauncherFile(paths.child(windows, "pack-launch.dat"), config);
-        }
+        return installed;
+    }
 
-        JSONObject next = new JSONObject();
-        next.put("schemaVersion", 1);
-        next.put("packId", packId);
-        next.put("manifestSha256", manifestSha256);
-        next.put("containerId", containerId);
-        next.put("files", installed);
-        String nextText = next.toString();
-        if (!nextText.equals(previousText)) {
-            File temporary = File.createTempFile(".pack-state-", ".tmp", state.getParentFile());
-            try {
-                try (FileOutputStream out = new FileOutputStream(temporary)) {
-                    out.write(nextText.getBytes(StandardCharsets.UTF_8));
-                    out.getFD().sync();
-                }
-                rename(temporary, state);
-            } finally {
-                cleanUp(temporary);
-            }
+    private void stageGame(AssetManager assets, File stage, Provisioner.Progress progress) throws IOException {
+        Paths paths = new Paths();
+        int count = 0, lastPercent = 90;
+        for (Entry entry : files) {
+            String relative = "D" + entry.path.substring(cwd.length());
+            File target = paths.resolve(null, stage, relative, true, false);
+            install(assets, entry, target, null);
+            paths.remember(target);
+            int percent = 91 + (int) (8L * ++count / files.size());
+            if (percent != lastPercent) progress.onProgress("正在安装游戏文件", percent);
+            lastPercent = percent;
         }
     }
 
@@ -415,9 +449,7 @@ final class PackagedPayload {
                 rename(temporary, target);
             } else {
                 // Publish without clobbering a file created after the existence check.
-                int error = renameNoReplace(utf8Path(temporary), utf8Path(target));
-                if (error != 0) throw new IOException("无法安装载荷文件: " + entry.path,
-                        new ErrnoException("renameat2", error));
+                publish(temporary, target, false);
             }
             return true;
         } finally {
@@ -443,7 +475,12 @@ final class PackagedPayload {
 
     static { System.loadLibrary("winlator"); }
 
-    private static native int renameNoReplace(byte[] source, byte[] target);
+    private static void publish(File source, File target, boolean exchange) throws IOException {
+        int error = renameAtomic(utf8Path(source), utf8Path(target), exchange);
+        if (error != 0) throw new IOException("无法安装载荷: " + target, new ErrnoException("renameat2", error));
+    }
+
+    private static native int renameAtomic(byte[] source, byte[] target, boolean exchange);
 
     private static byte[] utf8Path(File path) {
         return (path.getAbsolutePath() + '\0').getBytes(StandardCharsets.UTF_8);

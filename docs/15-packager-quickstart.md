@@ -17,7 +17,7 @@ payload/
 1. 在 `game/` 下直接放 `PlantsVsZombies.exe`、`main.pak`、`bass.dll`、`gdi42.dll` 和 `fonts/` 等运行文件。无需额外套一层 `PvZ/`。工具将目录挂到 `launch.cwd`，省略时用 `launch.exe` 的父目录。这个布局要求 EXE 在 D 盘的游戏目录内。
 2. 将 `a.txt` 放入 `payload/overlay/aaa/` 会部署为 `C:\aaa\a.txt`。覆盖规则见下文。两个输入目录根部的空文件 `.gitkeep` 只在 Git 中保留目录结构，打包时会跳过。
 3. [registry.json](../payload/registry.json) 顶层直接写数组，格式为下文示例中 `registry` 的值。没有预设时写 `[]`。此布局不接受在 `pack.json` 里重复声明注册表项。
-4. [controls.json](../payload/controls.json) 中的开关只接受 JSON 布尔值。省略单个开关时使用以下默认值。
+4. [controls.json](../payload/controls.json) 中的开关只接受 JSON 布尔值。删除某个开关或写成 `false` 都会隐藏对应控件。`{}` 会隐藏全部三个控件。新建项目时生成以下初始配置。
 
 ```json
 {
@@ -40,6 +40,21 @@ python scripts/pack-game.py init 'D:\another-pack' --layout payload --exe 'D:/Ga
 ```
 
 当前经典杂交版 3.20.1 的发布编号为 `6040006`。下次若发布 3.20.2，自动编号也为 `6040006`，需同时传入 `--version 3.20.2 --version-code 6040007` 或选择更大的可用编号。
+
+## 首次初始化与版本更新
+
+以下规则适用于 `layout: "payload"`，部署发生在安装或覆盖升级后的第一次启动。用相同的安装 ID、签名和 `packId` 更新同一游戏，保持 `launch.cwd` 指向该游戏专用的 D 盘目录。
+
+| 输入 | 首次初始化 | 覆盖升级 |
+| --- | --- | --- |
+| `overlay/` | 写入 C 盘，替换同名文件 | 完全跳过，保留玩家修改，不恢复被删文件，不追加新版预设 |
+| `registry.json` | 游戏启动前预填 | 完全跳过，不重设、不补缺、不追加 |
+| `game/` | 安装完整游戏目录 | 整体替换，包括清除旧版独有、被修改或玩家新增的文件 |
+| `controls.json` | 使用当前开关 | 直接使用新版定义，删除的控件不再出现 |
+
+首次发布时即使覆盖目录是空的、注册表是 `[]`，后续更新也不会向已有容器补写。普通重启不替换游戏目录。卸载并清除数据或改用新的 `packId` 会创建独立的初始化环境。
+
+**存档应写入 C 盘**，例如 `C:\ProgramData` 或 `AppData`。默认只替换 `D:\PvZ` 内的游戏文件，D 盘其他目录保持原样。更新需要足够空间暂存整份新游戏。打包器先解包并按清单校验每个文件，再一次切换目录，最后清理旧目录。解包、校验或目录切换失败时保留旧目录，下一次启动重试。Wine 的 `C:\windows\pack-launch.exe` 和 `pack-launch.dat` 属于启动器内部文件，更新时仍由打包器管理。
 
 ## 传统 C/D 盘布局
 
@@ -102,7 +117,7 @@ my-pack/
 | `overlay/Users/xuser/AppData/Roaming/MyGame/save.dat` | `C:\users\xuser\AppData\Roaming\MyGame\save.dat` |
 | `overlay/ProgramData/MyGame/options.ini` | `C:\ProgramData\MyGame\options.ini` |
 
-**首次声明某个覆盖文件时会替换同名旧文件，包括已有存档。** 只想补缺时放进 `C/`。后续升级会更新仍与上次部署内容相同的文件，保留玩家修改过的内容，缺失的文件会补回。从配置中移除文件不会删除玩家文件。不要用两个目录指向同一文件。路径不能越界或经过符号链接。只有显式的 `overlay/` 可以写入 Wine 的 `windows`，其中 `pack-launch.exe` 和 `pack-launch.dat` 由打包器保留。
+**仅首次初始化容器时应用 `overlay/`。** 同名文件会被替换。后续启动和升级均跳过整个覆盖目录。传统布局中的 `C/` 和 `D/` 为混合用途目录，仍按文件增量部署。不要用两个目录指向同一文件。路径不能越界或经过符号链接。只有显式的 `overlay/` 可以写入 Wine 的 `windows`，其中 `pack-launch.exe` 和 `pack-launch.dat` 由打包器保留。
 
 注册表项在启动游戏 EXE 前通过 Wine 的 Windows API 写入。传统布局在 `pack.json` 顶层增加如下字段，与 `app`、`launch` 同级。四项布局只将方括号及其内容写入 `payload/registry.json`。
 
@@ -113,8 +128,7 @@ my-pack/
       "key": "HKCU\\Software\\MyGame",
       "name": "SavePath",
       "type": "REG_EXPAND_SZ",
-      "value": "%APPDATA%\\MyGame",
-      "mode": "missing"
+      "value": "%APPDATA%\\MyGame"
     },
     {
       "key": "HKCU\\Software\\MyGame",
@@ -134,13 +148,13 @@ my-pack/
 
 - 支持 `HKCU`、`HKLM` 和对应的全名。使用 32 位启动器所在的注册表视图，Wine 可能把 `HKLM\\Software` 映射到 `Wow6432Node`。值名写 `""` 表示默认值。不要填写密码或私人凭据，清单可从 APK 中读取。
 - `REG_SZ` 和 `REG_EXPAND_SZ` 使用字符串，`REG_DWORD` 使用 0 到 4294967295 的整数。每包最多 256 项，不允许重复键值。
-- 默认 `once` 首次写入并覆盖同名值，之后仅在声明变化时再写入。玩家修改后不会在重启或仅更新版本号时重置。模式 `missing` 每次只补缺失的值，`always` 每次都写入。移除声明不会删除已有值。
+- 每项只接受 `key`、`name`、`type`、`value`。整个列表仅在首次初始化时写入，成功后启动器移除初始化指令。
 
 ## 2D 和 3D 方向切换
 
 经典杂交版在软件复制帧和 3D 几何绘制帧上使用相反的垂直方向。该包建议配置 `"runtime": {"presentFlipInvert": "auto"}`。自动模式在 Gladio 上按实际绘制请求判断，3D 帧末尾即使又做了复制仍采用 3D 方向。空帧保持上次方向。其他游戏仍可省略该字段或保留原有布尔值。该选项不改变 Android 屏幕旋转设置，也不强制游戏开启 3D。
 
-[经典杂交版 3.20.1 的实测配置](examples/classic/pack.json)只包含配置，入口为 `D:/PvZ/PlantsVsZombies.exe`。它还用 `once` 预填该游戏的 `Test3D` 检测缓存，清除先前记录的 `Additive blend not supported.`。这组值仅针对这个游戏。已有独立安装包的项目请保留自己的 `app.id` 和 `packId`，按需合并 `runtime` 和 `registry`。
+[经典杂交版 3.20.1 的实测配置](examples/classic/pack.json)只包含配置，入口为 `D:/PvZ/PlantsVsZombies.exe`。它还在首次初始化时预填该游戏的 `Test3D` 检测缓存，清除先前记录的 `Additive blend not supported.`。这组值仅针对这个游戏。已有独立安装包的项目请保留自己的 `app.id` 和 `packId`，按需合并 `runtime` 和 `registry`。
 
 在 PLC110 上验证时，先在选项里关闭 3D 并确认，再重新勾选并确认，两次回到主菜单后文字均正向显示。Debug 日志的 `PackPresent` 分别记录了 `geometry=false` 和 `geometry=true`。将游戏切到后台并让进程重建后，从最近任务恢复也应保持正向。此配置使用版本号 `3.20.1` 和升级编号 `6040005`，复现这一版时直接使用配置中的版本字段。
 

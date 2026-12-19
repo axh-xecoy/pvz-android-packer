@@ -11,9 +11,11 @@
 | 输入 | 用途 |
 | --- | --- |
 | `payload/game/` | 游戏本体，直接放入 `PlantsVsZombies.exe`、`main.pak`、DLL 和字体 |
-| `payload/overlay/` | 覆盖 Wine C 盘。首次部署会替换已有同名文件，含存档 |
-| [payload/registry.json](payload/registry.json) | 注册表项数组，无预填时写 `[]` |
+| `payload/overlay/` | 仅首次初始化时覆盖 Wine C 盘，之后不补回缺失文件 |
+| [payload/registry.json](payload/registry.json) | 仅首次初始化时预填注册表，无预填时写 `[]` |
 | [payload/controls.json](payload/controls.json) | 控制文字输入、WASD 和帧率显示 |
+
+**更新规则** 保持安装 ID、签名和 `packId` 不变。升级时保留原有 C 盘数据和注册表，完整替换游戏目录，控件以新版本为准。即使新版增加了初始化文件或注册表项，已有玩家也不会收到。请把需要长期保存的数据放在 C 盘，游戏目录内的本地文件会在升级时清除。
 
 在仓库根目录运行以下命令。只传打包参数时默认使用这里的项目。
 

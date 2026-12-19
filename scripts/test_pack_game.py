@@ -174,7 +174,7 @@ class PackGameTest(unittest.TestCase):
         (game / "PlantsVsZombies.exe").write_bytes(executable_bytes())
         metadata = packer.validate_pack(self.root, "com.xecoy.pvzhe").metadata
         self.assertEqual(metadata["runtime"]["presentFlipInvert"], "auto")
-        self.assertEqual({item["mode"] for item in metadata["registry"]}, {"once"})
+        self.assertTrue(all("mode" not in item for item in metadata["registry"]))
         defaults = {item["name"]: item["value"] for item in metadata["registry"]}
         self.assertEqual(defaults["FailureReason"], "")
 
@@ -205,15 +205,15 @@ class PackGameTest(unittest.TestCase):
         with self.assertRaisesRegex(packer.PackError, "reserved"):
             packer.validate_pack(self.root)
 
-    def test_registry_types_and_modes_round_trip(self):
+    def test_registry_types_round_trip(self):
         self.config["registry"] = [
             dict(key=r"HKEY_CURRENT_USER\Software\游戏", name="Path", type="REG_SZ", value='D:\\游戏\\"x"'),
-            dict(key=r"hkcu\Software\游戏", name="", type="REG_DWORD", value=0xffffffff, mode="always"),
-            dict(key=r"HKLM\Software\Game", name="Dir", type="REG_EXPAND_SZ", value="%APPDATA%", mode="missing")]
+            dict(key=r"hkcu\Software\游戏", name="", type="REG_DWORD", value=0xffffffff),
+            dict(key=r"HKLM\Software\Game", name="Dir", type="REG_EXPAND_SZ", value="%APPDATA%")]
         self.write_config()
         result = packer.stage_pack(packer.validate_pack(self.root), self.temp / "staged")["registry"]
         self.assertEqual(result[0]["key"], r"HKCU\Software\游戏")
-        self.assertEqual(result[0]["mode"], "once")
+        self.assertNotIn("mode", result[0])
         self.assertEqual(result[0]["value"], self.config["registry"][0]["value"])
         self.assertEqual(result[1]["value"], 0xffffffff)
         self.assertEqual(result[2], self.config["registry"][2])
@@ -221,7 +221,7 @@ class PackGameTest(unittest.TestCase):
     def test_registry_rejects_invalid_or_ambiguous_entries(self):
         item = dict(key=r"HKCU\Software\Game", name="x", type="REG_DWORD", value=0)
         for change in (dict(key="HKCU"), dict(key=r"HKCR\Software"), dict(key="HKLM\\a\\\\b"),
-                       dict(name=None), dict(type="REG_BINARY"), dict(mode="wrong"), dict(value=True),
+                       dict(name=None), dict(type="REG_BINARY"), dict(mode="always"), dict(mode="missing"), dict(value=True),
                        dict(value=-1), dict(value=2**32), dict(type="REG_SZ", value="a\0b"),
                        dict(type="REG_SZ", value="a"*4097), dict(unexpected=True)):
             with self.subTest(change=change), self.assertRaises(packer.PackError):
@@ -352,7 +352,8 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(pack.input_root, source)
         doc = packer.stage_pack(pack, self.temp / "compact-staged")
         self.assertEqual(doc["controls"], controls)
-        self.assertEqual(doc["registry"], [{**rows[0], "mode": "once"}])
+        self.assertEqual(doc["layout"], "payload")
+        self.assertEqual(doc["registry"], rows)
         self.assertEqual(doc["overlays"], ["C/a.txt"])
         self.assertEqual([f["path"] for f in doc["files"]], ["C/a.txt", "D/PvZ/Game.exe", "D/PvZ/fonts/x.ttf"])
         self.assertEqual(doc["launch"]["cwd"], "D:/PvZ")
@@ -374,7 +375,11 @@ class PackGameTest(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(packer.PackError, "controls.json"):
                 packer.validate_pack(self.root)
         (source / "controls.json").write_text("{}", encoding="utf-8")
-        self.assertEqual(packer.validate_pack(self.root).metadata["controls"], packer.DEFAULT_CONTROLS)
+        self.assertEqual(packer.validate_pack(self.root).metadata["controls"],
+                         {"wasd": False, "textInput": False, "fps": False})
+        (source / "controls.json").write_text('{"wasd":true}', encoding="utf-8")
+        self.assertEqual(packer.validate_pack(self.root).metadata["controls"],
+                         {"wasd": True, "textInput": False, "fps": False})
         self.config["registry"] = []
         self.write_config()
         with self.assertRaisesRegex(packer.PackError, "registry.json"):

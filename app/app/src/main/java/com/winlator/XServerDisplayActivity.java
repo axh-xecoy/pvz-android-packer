@@ -159,6 +159,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public void onCreate(Bundle savedInstanceState) {
         AppUtils.setActivityTheme(this);
         super.onCreate(savedInstanceState);
+        // A recent task can hold the old launch path and controls after an APK replacement.
+        if (getIntent().hasExtra("packaged_exe_dos") &&
+                !getApplicationInfo().sourceDir.equals(getIntent().getStringExtra("packaged_apk"))) {
+            startActivity(new Intent(this, com.pvzhe.hybrid.BootActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK));
+            finish();
+            return;
+        }
         bootStartedAt = android.os.SystemClock.elapsedRealtime();
         logTime("onCreate");
         AppUtils.hideSystemUI(this);
@@ -348,7 +356,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (!hasFocus && wasdPad != null) wasdPad.releaseAll();
 
         if (hasFocus) {
-            if (capturePointerOnExternalMouse) touchpadView.requestPointerCapture();
+            if (capturePointerOnExternalMouse && touchpadView != null) touchpadView.requestPointerCapture();
 
             if (winHandler != null && clipboardManager != null && clipboardManager.hasPrimaryClip()) {
                 ClipData primaryClip = clipboardManager.getPrimaryClip();

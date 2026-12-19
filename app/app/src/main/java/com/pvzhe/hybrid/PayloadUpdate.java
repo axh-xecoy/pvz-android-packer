@@ -1,0 +1,84 @@
+package com.pvzhe.hybrid;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/** Deployment decisions depend on the container and APK, never on individual save files. */
+enum PayloadUpdate {
+    INITIALIZE, UPGRADE, RESTART;
+
+    static PayloadUpdate decide(boolean initialized, boolean sameManifest, boolean sameApk) {
+        if (!initialized) return INITIALIZE;
+        return sameManifest && sameApk ? RESTART : UPGRADE;
+    }
+
+    <T> List<T> overlays(List<T> declared) {
+        return this == INITIALIZE ? declared : Collections.emptyList();
+    }
+
+    // The Wine helper truncates the initialization tail after importing it. A failed
+    // first launch may retry an intact pending request, never recreate a missing one.
+    byte[] launchData(String exe, String cwd, String registry, File config) throws IOException {
+        String header = exe + '\0' + cwd + '\0';
+        if (!registry.isEmpty() && this != UPGRADE) {
+            byte[] initial = (header + registry).getBytes(StandardCharsets.UTF_16LE);
+            if (this == INITIALIZE || (config.length() == initial.length &&
+                    Arrays.equals(initial, Files.readAllBytes(config.toPath())))) return initial;
+        }
+        return header.getBytes(StandardCharsets.UTF_16LE);
+    }
+
+    interface DirectoryWriter {
+        void write(File stage) throws IOException;
+    }
+
+    interface Publisher {
+        void publish(File stage, File target, boolean exchange) throws IOException;
+    }
+
+    void replaceGame(File packDir, File target, DirectoryWriter writer, Publisher publisher) throws IOException {
+        if (this == RESTART) return;
+        File stage = new File(packDir, ".game-stage");
+        boolean exchange = Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS);
+        if (exchange && !Files.isDirectory(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("游戏目录不是普通目录: " + target);
+        }
+        // The staging name is fixed outside both drives. After an interrupted
+        // exchange it contains either incomplete input or the obsolete game.
+        discardStage(stage.toPath());
+        Files.createDirectory(stage.toPath());
+        try {
+            writer.write(stage);
+            publisher.publish(stage, target, exchange);
+        } finally {
+            discardStage(stage.toPath());
+        }
+    }
+
+    private static void discardStage(Path stage) throws IOException {
+        if (!Files.exists(stage, LinkOption.NOFOLLOW_LINKS)) return;
+        // walkFileTree does not follow symbolic links, including links to drive_c.
+        Files.walkFileTree(stage, new SimpleFileVisitor<Path>() {
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
+                if (error != null) throw error;
+                Files.delete(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+}
