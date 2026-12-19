@@ -12,6 +12,7 @@
 !/app/overlay/.gitkeep
 
 # ---- 本机环境 ----
+/.backup-*/
 local.properties
 /keystore/
 *.keystore
