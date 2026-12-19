@@ -12,7 +12,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $gradleRoot = Join-Path $root 'app'
 
 if (-not (Test-Path (Join-Path $gradleRoot 'gradlew.bat'))) {
-    throw "找不到 $gradleRoot\gradlew.bat —— app 子模块可能没拉下来（git submodule update --init --recursive）"
+    throw "找不到 $gradleRoot\gradlew.bat —— 请检查仓库中的 app 目录是否完整"
 }
 
 # AGP 8.4.2 + Gradle 8.14.x 不支持 JDK 25；本机装有 21，优先用它

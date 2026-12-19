@@ -255,6 +255,52 @@ class PackGameTest(unittest.TestCase):
             build.assert_not_called()
         self.assertEqual(output.read_bytes(), b"keep")
 
+    def test_init_selects_only_exe_and_never_replaces_config(self):
+        (self.root / "pack.json").unlink()
+        command = ["init", str(self.root), "--app-id", "game.test"]
+        self.assertEqual(packer.main(command), 0)
+        config = json.loads((self.root / "pack.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["launch"]["exe"], "D:/游戏 Files/Game.EXE")
+        self.assertEqual(packer.main(command), 1)
+        self.assertEqual(packer.validate_pack(self.root, "game.test").metadata["packId"], config["packId"])
+
+    def test_init_empty_and_multiple_executables(self):
+        empty = self.temp / "New"
+        self.assertEqual(packer.main(["init", str(empty)]), 0)
+        spec = json.loads((empty / "pack.json").read_text(encoding="utf-8"))
+        self.assertTrue((empty / "D").is_dir())
+        self.assertTrue(packer.pack_runtime.alias_for(spec["app"]["id"]))
+        (self.root / "pack.json").unlink()
+        (self.game / "install.exe").write_bytes(executable_bytes())
+        self.assertEqual(packer.main(["init", str(self.root)]), 1)
+        self.assertFalse((self.root / "pack.json").exists())
+
+    def test_custom_application_id_validate_only(self):
+        self.config["app"]["id"] = "org.demo.test"
+        self.write_config()
+        command = [str(self.root), "--validate-only"]
+        with patch.object(packer, "build_pack") as build, patch.object(packer.pack_runtime, "PINNED", {}):
+            self.assertEqual(packer.main(command), 0)
+            with patch.object(packer, "experimental_runtime_profile", return_value={"applicationId": "org.demo.test"}), \
+                    patch.object(packer, "stage_experimental_runtime") as verify:
+                self.assertEqual(packer.main(command + ["--runtime-candidate", "candidate"]), 0)
+                verify.assert_called_once()
+                self.assertEqual(verify.call_args.args[-1], "org.demo.test")
+            self.config["app"]["id"] = "org." + "x" * 20
+            self.write_config()
+            self.assertEqual(packer.main(command), 1)
+            build.assert_not_called()
+
+    def test_default_output_and_traversal(self):
+        app = {"id": "org.demo", "versionName": "1.2.3+meta"}
+        dest = packer.output_path(self.temp, self.root, None, app, "debug")
+        self.assertEqual(dest, self.temp / "output/org.demo/1.2.3+meta/org.demo-1.2.3+meta-debug.apk")
+        self.assertTrue(dest.parent.is_dir())
+        for value in ("../secret", "..", "C:\\danger", "nul"):
+            app["versionName"] = value
+            with self.assertRaises(packer.PackError):
+                packer.output_path(self.temp, self.root, None, app, "debug")
+
     def test_explicit_variant_output_with_mock_gradle(self):
         output = self.temp / "requested.apk"
         repo = self.temp / "repo"
@@ -280,10 +326,19 @@ class PackGameTest(unittest.TestCase):
                 "applicationId": "com.winlator", "variantName": "debug", "elements": [
                     {"versionCode": 1, "versionName": "1.0", "outputFile": apk.name}]}), encoding="utf-8")
 
-        with patch.object(packer.subprocess, "run", side_effect=fake_gradle) as gradle:
+        identity = dict(id="com.winlator", versionCode=1, versionName="1.0", certificateSha256="a"*64)
+        with patch.object(packer.subprocess, "run", side_effect=fake_gradle) as gradle, \
+                patch.object(packer.pack_android, "discover"), \
+                patch.object(packer.pack_android, "inspect_apk", return_value=identity), \
+                patch.object(packer.pack_output.subprocess, "check_output", return_value="revision"):
             packer.build_pack(repo, pack, "debug", output)
             gradle.assert_called_once()
         self.assertTrue(zipfile.is_zipfile(output))
+        _, checksum, report = packer.pack_output.paths(output)
+        sha = hashlib.sha256(output.read_bytes()).hexdigest()
+        self.assertIn(sha, checksum.read_text())
+        self.assertEqual(json.loads(report.read_text())["sha256"], sha)
+        self.assertFalse(packer.release_history(repo, identity).exists())
         self.assertEqual(output.read_bytes(), (artifacts / "app-debug.apk").read_bytes())
         self.assertFalse(list((repo / "app" / "app" / "build" / "generated" / "pack-game").iterdir()))
 

@@ -4,6 +4,14 @@
 
 ## 准备输入
 
+在项目根目录执行 `pwsh -File scripts/check-env.ps1 -CustomId` 检查环境。只用旧包名时可以省略 `-CustomId`。也可运行 `python scripts/pack_android.py --custom-id`。
+
+```powershell
+python scripts/pack-game.py init 'D:\my-pack' --name '我的游戏' --app-id com.example.game --exe 'D:/Game Folder/Game.exe'
+```
+
+`init` 只初始化一次，不覆盖已有配置。省略 `--app-id` 会生成一个独立安装 ID。已有 C/D 盘目录时会自动选取唯一 EXE，有多个时用 `--exe` 指定。空项目默认创建 D 盘目录并预填 `D:/Game.exe`。保留并备份生成的 `pack.json`，避免丢失稳定的 `packId` 和安装 ID。输入目录示例如下。
+
 ```text
 my-pack/
 ├── pack.json
@@ -22,7 +30,7 @@ my-pack/
   "schemaVersion": 1,
   "packId": "my-game",
   "app": {
-    "id": "com.winlator",
+    "id": "com.example.game",
     "name": "我的游戏",
     "icon": "icon.png",
     "versionName": "1.0.0"
@@ -59,7 +67,15 @@ python scripts/pack-game.py 'D:\my-pack' --version 3.20.1 --output 'D:\out\game-
 - 自动编号为 `2 × (主版本 × 1000000 + 次版本 × 1000 + 修订号)`，预发布版再加 1，正式版再加 2。主版本范围为 0–1049，次版本与修订号各为 0–999。超出范围时请指定 `--version-code`。
 - `--version-code` 优先级最高，取值为 1–2100000000。自动编号不区分同一基础版本的多个预发布标识，也忽略 `+构建信息`。例如 `3.20.1-rc.1` 和 `3.20.1-rc.2` 都会得到 6040003。连续发布时可为这两版及正式版分别指定 `--version-code 100`、`101`、`102`，前提是上次发布的编号小于 100。
 
-打包器不记录发布历史。覆盖升级前请确认 `versionCode` 大于上次发布值，尤其是从手动编号切换到自动编号时。保持应用 ID、签名密钥和 `packId` 一致。
+每次成功生成 Release APK 后，打包器按安装包名保存最近一次构建记录到本仓库的 `.packager/releases/<app.id>.json`。同包名后续 Release 的编号必须更大，签名证书必须一致。该记录独立于输出目录，不随 Git 同步。它记录本机成功构建的版本，即使你尚未分发。Debug 不更新这份记录。
+
+首次接手已有应用、换电脑或 CI 构建时，可指定上次分发的 APK。程序会验签并读取旧包的安装 ID、编号和证书，实际构建时再和本次签名密钥核对。若本地也有记录，两项检查均须通过。请同时保持 `packId` 不变。
+
+```powershell
+python scripts/pack-game.py 'D:\my-pack' --variant release --version 3.20.2 --previous-apk 'D:\out\game-3.20.1-release.apk'
+```
+
+`--validate-only` 不加载签名私钥，不写发布记录。配合 `--variant release` 可以预查版本号，配合 `--previous-apk` 还能验旧包和核对包名。最终签名只在实际构建时检查。
 
 ## 生成 APK
 
@@ -68,11 +84,17 @@ python scripts/pack-game.py 'D:\my-pack' --validate-only
 python scripts/pack-game.py 'D:\my-pack' --variant debug --output 'D:\out\my-game-test.apk'
 ```
 
-输出目录需存在，输出必须是新文件。工具**不会安装 APK**。新增 C/D 文件只进入本次 APK 的生成目录；不会改动运行时源码目录。APK 内按内容 SHA-256 存放 ASCII 名称的资产，清单保留真实 Windows 路径；生成后重新核对 APK 内清单和每一份数据。
+省略 `--output` 会自动创建 `output/<app.id>/<版本>/<app.id>-<版本>-<debug或release>.apk`。指定输出时父目录须存在。已有 APK 或同名报告均不会覆盖。每次生成的文件包括
+
+- `*.apk`，已用 SDK 的 apksigner 验签，并用 aapt2 核对包名和两个版本字段。Release 还会与所选密钥别名的证书核对。
+- `*.apk.sha256`，包含 APK 的 SHA-256 和文件名。
+- `*.apk.build-info.json`，记录安装 ID、版本、证书指纹、文件哈希、构建时间、Git 提交和工作区状态。`arm64ElfBelow16KB` 列出未满足 16 KB ELF 段对齐的宿主库。静态检查不能替代真机兼容验证。
+
+工具**不会安装 APK**。新增 C/D 文件只进入本次 APK 的生成目录；不会改动运行时源码目录。APK 内按内容 SHA-256 存放 ASCII 名称的资产，清单保留真实 Windows 路径；生成后重新核对 APK 内清单和每一份数据。
 
 打包器默认 `debug`，使用 Android 调试签名。`--variant release` 与关卡构建器使用同一组签名变量：`KEYSTORE_PATH`、`KEYSTORE_PASS`、`KEY_ALIAS`、`KEY_PASS`。可复制仓库的 [.env.example](../.env.example) 为 `.env`，也可在 CI 直接注入环境变量，或用 `--signing-env` 指定独立文件。环境变量优先于同名文件值；文件内相对证书路径以该文件所在目录为准。旧 `GAME_PACK_*` 仍可作为另一整组变量使用。请保管自己的私钥，不要提交 `.env` 或密钥库。原始 Gradle 构建不再内置旧签名；若要更新已有安装，必须使用与原安装一致的证书。
 
-**不要安装到已有同包名稳定版的手机上做首版测试。** 默认构建只接受 `com.winlator`；即使名称、图标不同，也不构成第二个 Android 安装身份。要并存安装，请使用下面的自定义 ID 流程。
+**不要安装到已有同包名稳定版的手机上做首版测试。** 即使名称、图标不同，同一个安装包名也不能并存。要并存安装，请使用下面的自定义 ID 流程。
 
 ## 验证
 
@@ -86,7 +108,14 @@ python scripts/pack-game.py 'D:\my-pack' --variant debug --output 'D:\out\my-gam
 
 ## 自定义安装 ID（当前支持范围）
 
-`stage-runtime-relocation.py` 针对八个锁定 SHA-256 的现有归档生成候选包，不修改原文件。`com.xecoy.pvzhe` 实验方案把共同的旧 rootfs 前缀改写为同等字节宽度的应用私有别名；APK 在主用户下自行创建指向自己的 `files/rootfs` 的相对软链接。这样 `PT_INTERP`、`RUNPATH` 和二进制内路径的位置保持不变。`ld.so.cache` 的字符串位置也保持不变，但其排序与加载行为、Wine/XCB 实际调用仍必须真机验证。自定义 ID 必须显式传入 `--runtime-candidate`，支持 Debug 及使用自己的密钥签名的 Release；普通构建不接受这些 ID，Java/JNI 命名空间不动。包名须满足 Android 标识符格式且能放入固定宽度（至多 23 个 ASCII 字符）；当前实现只支持主用户。生成和核验归档需要在 PATH 中有 `zstd`。
+- `app.id` 对应 Gradle 的 `applicationId`，是系统用于区分安装的包名。打包器读取它后自动选择运行时。`com.winlator` 直接复用原归档，其他 ID 在临时目录自动生成并完整校验迁移副本。
+- 源码中的 `namespace com.winlator`、Java 类名、Manifest 中的 Activity 和 `Java_com_winlator_…` 等 JNI 符号互相引用。全局替换可能使系统找不到类或原生函数。修改安装 ID 时保留这些引用。
+- `packId` 是游戏载荷的标识，独立于安装包名。更新版本时保持不变。
+- 单独预检自定义 ID 会检查 ID 格式、长度和 8 个源归档哈希。若同时提供 `--runtime-candidate`，会进一步验证该候选包全部内容。自动迁移在构建时执行。校验失败会停止打包，不会回退到旧包名。
+
+`stage-runtime-relocation.py` 针对八个锁定 SHA-256 的现有归档生成候选包，不修改原文件。`com.xecoy.pvzhe` 实验方案把共同的旧 rootfs 前缀改写为同等字节宽度的应用私有别名；APK 在主用户下自行创建指向自己的 `files/rootfs` 的相对软链接。这样 `PT_INTERP`、`RUNPATH` 和二进制内路径的位置保持不变。`ld.so.cache` 的字符串位置也保持不变，但其排序与加载行为、Wine/XCB 实际调用仍必须真机验证。自定义 ID 支持 Debug 及自己签名的 Release。包名须满足 Android 标识符格式且能放入固定宽度（至多 23 个 ASCII 字符）；当前实现只支持主用户。生成和核验归档需要在 PATH 中有 `zstd`。
+
+以下是可选的手工流程，适合复用已有迁移目录。
 
 ```powershell
 python scripts/stage-runtime-relocation.py app/app/src/main/assets artifacts/packager-relocation/xecoy-candidate --application-id com.xecoy.pvzhe

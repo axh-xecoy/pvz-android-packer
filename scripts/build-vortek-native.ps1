@@ -1,11 +1,16 @@
 # Build the portable glibc/AArch64 Vortek client; never deploys it.
 param(
-    [string]$CrossRoot = 'E:\Work\pvzHE\gladio-build',
-    [string]$Ndk = 'C:\DevKit\Android\ndk\29.0.13846066',
+    [string]$CrossRoot = (Join-Path $PSScriptRoot '..\tmp\gladio-build'),
+    [string]$Ndk = '',
     [string]$Output = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+if (-not $Ndk) {
+    $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
+    if (-not $sdk) { throw 'Set ANDROID_HOME or specify -Ndk for this standalone client build.' }
+    $Ndk = Join-Path $sdk 'ndk/29.0.13846066'
+}
 $source = Join-Path $repo 'vortek'
 $clang = Join-Path $Ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
 $sysroot = Join-Path $CrossRoot 'sysroot'

@@ -49,10 +49,8 @@ android {
     compileSdk 35
 
     defaultConfig {
-        // 注意：Winlator 的 rootfs 是「不可重定位」的——box64 的 PT_INTERP、
-        // 每个 .so 的 RUNPATH、ld.so.cache、fonts.conf 里都写死了
-        // /data/data/com.winlator/... 一旦改 applicationId，loader 和库全部找不到。
-        // 想用 com.xecoy.pvzhe，必须连 rootfs 一起重建（见 docs/05-package-name.md）。
+        // Java/JNI keep the com.winlator namespace. Only change the install ID
+        // with validated runtime assets and a matching private rootfs alias.
         applicationId = experimentalAppId ?: 'com.winlator'
         buildConfigField 'boolean', 'EXPERIMENTAL_RUNTIME', experimentalAppId == null ? 'false' : 'true'
         minSdkVersion 26

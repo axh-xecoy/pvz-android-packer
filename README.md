@@ -2,17 +2,26 @@
 
 把已有的 Windows 游戏目录打成可独立安装的 Android APK。支持 D 盘资源、C 盘增量、应用名、图标和安装 ID；不会自动安装 APK，也不会替换手机上的稳定版。
 
-**打包入口是 [pack-game.py](scripts/pack-game.py)，不是旧版构建脚本。** 在项目根目录打开 PowerShell，先准备一个包含 `pack.json` 和 `D/`（或 `C/`）的输入目录，然后运行：
+仓库直接包含 Android、Gladio 和 Vortek 源码，克隆后在根目录开发、提交和构建。无需初始化子模块。通用入口是 [pack-game.py](scripts/pack-game.py)。
+
+## 快速打包
+
+使用 Python 3.10+、JDK 21 和 [Android 构建工具](docs/03-build-env.md)。新项目默认使用独立安装包名，需要在 PATH 中提供 `zstd`。在仓库根目录运行以下 PowerShell 命令。
 
 ```powershell
-python .\scripts\pack-game.py 'D:\my-game-pack' --version 1.2.3 --validate-only
-New-Item -ItemType Directory -Force 'D:\apk-out' | Out-Null
-python .\scripts\pack-game.py 'D:\my-game-pack' --version 1.2.3 --output 'D:\apk-out\my-game-1.2.3.apk'
+pwsh -File scripts/check-env.ps1 -CustomId
+# 仅首次运行。已有 pack.json 的项目跳过 init。
+python scripts/pack-game.py init 'D:\my-game-pack' --name '我的游戏' --exe 'D:/Game/Game.exe'
+# 将游戏目录复制到 D:\my-game-pack\D\Game，确认 Game.exe 存在。
+python scripts/pack-game.py 'D:\my-game-pack' --version 1.2.3 --validate-only
+python scripts/pack-game.py 'D:\my-game-pack' --version 1.2.3
 ```
 
-`--version` 接受 SemVer，自动生成 Android 的 `versionCode`，仅对本次打包生效。连续发布同一版本的多个候选包时，用 `--version-code` 指定递增编号。不传参数仍可沿用 `pack.json` 中的版本。详见[版本号与升级](docs/15-packager-quickstart.md#版本号与升级)。
+默认生成 Debug APK、SHA-256 校验文件和构建报告，位于 `output/<安装包名>/<版本>/`。正式签名用 `--variant release`。切换电脑或首次接手已发布的包时，建议加上 `--previous-apk 上一版.apk` 校验升级条件。
 
-默认包名是 `com.winlator`，**不要覆盖手机上的同名稳定版**。要并存安装，用 [自定义 ID 流程](docs/15-packager-quickstart.md#自定义安装-id当前支持范围)。[完整配置示例、图标自动提取与 Release 签名说明](docs/15-packager-quickstart.md)。旧 PvZ 构建另见 [PVZHE.md](PVZHE.md)。
+保留生成的 `pack.json`。其中 `app.id` 决定安装身份，`packId` 用于识别游戏数据。修改安装包名只需配置 `app.id`，不要全局替换源码中的 `com.winlator`。已有 `com.winlator` 安装的设备请使用独立 ID 测试。自定义 ID 仍属实验功能，只支持 Android 主用户。
+
+详见[打包、版本号与签名指南](docs/15-packager-quickstart.md)和[旧版 PvZ 构建说明](PVZHE.md)。
 
 ## 上游 Winlator
 

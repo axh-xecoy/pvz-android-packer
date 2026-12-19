@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate or assemble a Phase 1 game pack (host only; never installs an APK)."""
+"""Validate or build a game APK. Use 'init DIRECTORY' to create a pack. Never installs."""
 
 import argparse
 from dataclasses import dataclass
@@ -15,10 +15,14 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import uuid
 import zipfile
 import zlib
 
 import pe_icon
+import pack_android
+import pack_output
+import pack_runtime
 import pack_signing
 
 
@@ -289,7 +293,9 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
     if type(raw["schemaVersion"]) is not int or raw["schemaVersion"] != 1:
         raise PackError("schemaVersion must be 1")
     app = closed_object(raw["app"], "app", ("id", "name"), ("icon", "versionCode", "versionName"))
-    if app["id"] != expected_app_id:
+    if app["id"] != APP_ID:
+        pack_runtime.alias_for(app["id"])
+    if expected_app_id is not None and app["id"] != expected_app_id:
         raise PackError(f"app.id must be {expected_app_id} for the selected runtime")
     safe_text(app["name"], "app.name")
     app["versionName"], app["versionCode"] = resolve_version(app, version, version_code)
@@ -476,13 +482,9 @@ def experimental_runtime_profile(candidate):
     directory_path(candidate)
     profile = json.loads(resolve_relative_file(candidate, ('relocation.json',), 'relocation report').read_text(encoding='utf-8'))
     package = profile.get('applicationId') if isinstance(profile, dict) else None
-    if (not isinstance(package, str) or package == APP_ID
-            or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+', package)):
-        raise PackError('invalid experimental runtime ID')
-    base = f'/data/data/{package}/'
-    room = len('/data/data/com.winlator/files/rootfs') - len(base)
-    if (room < 1 or profile.get('schemaVersion') != 1 or profile.get('status') != 'unverified-runtime-candidate'
-            or profile.get('expectedRuntimeAlias') != base + 'r' + '_' * (room - 1)
+    alias = pack_runtime.alias_for(package)
+    if (profile.get('schemaVersion') != 1 or profile.get('status') != 'unverified-runtime-candidate'
+            or profile.get('expectedRuntimeAlias') != alias
             or profile.get('aliasTargetRelative') != 'files/rootfs'):
         raise PackError('unsupported experimental runtime report')
     return profile
@@ -490,13 +492,22 @@ def experimental_runtime_profile(candidate):
 
 def stage_experimental_runtime(candidate, generated, repo, allowed_id):
     # Verify the compiled package ID and never mix default and candidate assets.
+    if candidate is None:
+        candidate = generated / 'auto-candidate'
+        subprocess.run([sys.executable, str(repo / 'scripts/stage-runtime-relocation.py'),
+                        str(repo / 'app/app/src/main/assets'), str(candidate),
+                        '--application-id', allowed_id], check=True)
     profile = experimental_runtime_profile(candidate)
     if profile['applicationId'] != allowed_id:
         raise PackError('runtime candidate app ID differs from the game manifest')
     source = candidate / 'assets'
     directory_path(source)
     expected = {}
+    if not isinstance(profile.get('archives'), list):
+        raise PackError('invalid relocation archive list')
     for row in profile['archives']:
+        if not isinstance(row, dict):
+            raise PackError('invalid relocation archive entry')
         path = row['asset']
         parts = relative_parts(path, 'experimental runtime archive path')
         original = resolve_relative_file(repo / 'app/app/src/main/assets', parts, 'original runtime archive')
@@ -505,10 +516,7 @@ def stage_experimental_runtime(candidate, generated, repo, allowed_id):
         if path in expected or file_sha256(original) != row['sourceSha256'] or file_sha256(relocated) != signature:
             raise PackError(f'experimental runtime archive mismatch: {path}')
         expected[path] = signature
-    required = {'rootfs.tzst', 'rootfs_patches.tzst', 'container_pattern.tzst', 'box64/box64-0.4.4.tzst',
-                'graphics_driver/gladio-1.1.tzst', 'graphics_driver/vortek-2.1.tzst',
-                'graphics_driver/turnip-26.2.0.tzst', 'graphics_driver/virgl-23.1.9.tzst'}
-    if expected.keys() != required or (source / 'packaged').exists():
+    if expected.keys() != pack_runtime.PINNED.keys() or (source / 'packaged').exists():
         raise PackError('experimental runtime archive set is incomplete or conflicts with the game payload')
     snapshot = generated / 'runtime-input'
     shutil.copytree(source, snapshot / 'assets', symlinks=True)
@@ -532,8 +540,20 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def build_pack(repo, pack, variant, output, runtime_candidate=None, signing_file=None):
-    gradle_options = {'env': pack_signing.release_env(repo, signing_file)} if variant == 'release' else {}
+def build_pack(repo, pack, variant, output, runtime_candidate=None, signing_file=None, previous=None):
+    app = pack.metadata['app']
+    custom = app['id'] != APP_ID
+    tools = pack_android.discover(repo, custom)
+    gradle_options = {}
+    certificate = history = None
+    if variant == 'release':
+        env = pack_signing.release_env(repo, signing_file)
+        certificate = pack_android.signing_certificate(tools, env)
+        history = release_history(repo, app)
+        pack_output.check_history(history, app, certificate)
+        gradle_options['env'] = env
+    if previous:
+        pack_output.check_upgrade(previous, app, certificate)
     gradle_root = repo / "app"
     staging_root = gradle_root / "app" / "build" / "generated" / "pack-game"
     staging_root.mkdir(parents=True, exist_ok=True)
@@ -544,7 +564,7 @@ def build_pack(repo, pack, variant, output, runtime_candidate=None, signing_file
         validate_pe(launch_helper)
         shutil.copyfile(launch_helper, generated / 'assets/packaged/pack-launch.exe')
         runtime_hashes = None
-        if runtime_candidate is not None:
+        if custom:
             runtime_hashes = stage_experimental_runtime(runtime_candidate, generated, repo, metadata['app']['id'])
         wrapper = gradle_root / ("gradlew.bat" if os.name == "nt" else "gradlew")
         subprocess.run([str(wrapper), ":app:assemble" + variant.capitalize(),
@@ -556,54 +576,136 @@ def build_pack(repo, pack, variant, output, runtime_candidate=None, signing_file
         snapshot = generated / "assembled.apk"
         shutil.copyfile(apk, snapshot)
         verify_apk(snapshot, generated, metadata, runtime_hashes)
-        with snapshot.open("rb") as reader:
-            writer = output.open("xb")
-            try:
-                with writer:
-                    shutil.copyfileobj(reader, writer, length=1024 * 1024)
-            except BaseException:
-                output.unlink(missing_ok=True)
-                raise
+        identity = pack_android.inspect_apk(tools, snapshot)
+        pack_android.check_identity(identity, app, certificate)
+        libraries = pack_android.underaligned_arm64(snapshot)
+        pack_output.publish(repo, snapshot, output, identity, variant, metadata["packId"],
+                            file_sha256(snapshot), libraries, history)
+        if libraries:
+            print(f"WARNING: {len(libraries)} ARM64 libraries below 16 KB alignment; see build-info.json",
+                  file=sys.stderr)
+        print(f"Verified signer SHA-256: {identity['certificateSha256']}")
+
+
+def release_history(repo, app):
+    return repo / '.packager/releases' / (app['id'] + '.json')
+
+
+def init_pack(argv):
+    parser = argparse.ArgumentParser(prog="pack-game.py init", description="Create pack.json without overwriting files")
+    parser.add_argument("project", type=Path)
+    parser.add_argument("--app-id", help="stable Android application ID (default: new isolated ID)")
+    parser.add_argument("--name", help="display name (default: project directory name)")
+    parser.add_argument("--exe", help="Windows path, for example D:/Game/Game.exe")
+    args = parser.parse_args(argv)
+    root = Path(os.path.abspath(args.project))
+    pack_id = uuid.uuid4().hex
+    package = args.app_id if args.app_id is not None else "game.p" + pack_id[:16]
+    if package != APP_ID:
+        pack_runtime.alias_for(package)
+    name = safe_text(args.name if args.name is not None else root.name, "app.name")
+    root.mkdir(parents=True, exist_ok=True)
+    directory_path(root)
+    if any(name_key(p.name) == "pack.json" for p in root.iterdir()):
+        raise PackError("pack.json already exists")
+    files, _ = scan_drives(root)
+    entries = [windows_path(parts) for parts in files if parts[-1].lower().endswith(".exe")]
+    if not args.exe and len(entries) > 1:
+        raise PackError("multiple executables, select one with --exe D:/Game/Game.exe")
+    exe = args.exe or (entries[0] if entries else "D:/Game.exe")
+    parts = drive_parts(exe, "--exe")
+    if not parts[-1].lower().endswith(".exe"):
+        raise PackError("--exe must end with .exe")
+    config = {"schemaVersion": 1, "packId": pack_id,
+              "app": {"id": package, "name": name, "versionName": "1.0.0"},
+              "launch": {"exe": windows_path(parts)}}
+    (root / parts[0]).mkdir(exist_ok=True)
+    with (root / "pack.json").open("x", encoding="utf-8") as stream:
+        json.dump(config, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+    print(f"Created {root / 'pack.json'} (app.id={package}). Entry: {windows_path(parts)}")
+    if not entries:
+        print("Copy the game into the drive directory and confirm launch.exe before building.")
+    return 0
+
+
+def output_path(repo, root, requested, app, variant):
+    if requested:
+        output = Path(os.path.abspath(requested))
+    else:
+        version = name_check(app['versionName'], "versionName for automatic output (or pass --output)")
+        filename = name_check(f"{app['id']}-{version}-{variant}.apk", "output filename")
+        output = repo / 'output' / app['id'] / version / filename
+    if (output.suffix.lower() != ".apk" or output.is_relative_to(root)
+            or output.is_relative_to(repo / "app/app/src")
+            or any(p.exists() or p.is_symlink() for p in pack_output.paths(output))):
+        raise PackError("--output must be a new .apk file outside the input and Android source trees; "
+                        "APK and report files cannot already exist")
+    if not requested:
+        for parent in (repo / 'output', output.parent.parent, output.parent):
+            parent.mkdir(exist_ok=True)
+            directory_path(parent)
+    directory_path(output.parent)
+    return output
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["init"]:
+        try:
+            return init_pack(argv[1:])
+        except (ValueError, OSError) as exc:
+            print(f"pack-game init: {exc}", file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path, help="input directory containing pack.json and optional C/ and D/")
     parser.add_argument("--version", metavar="SEMVER", help="replace pack.json versions with this versionName and an automatic versionCode (e.g. 1.2.3)")
     parser.add_argument("--version-code", type=int, help="override Android versionCode (1..2100000000); use increasing codes for repeated prereleases or builds")
-    mode = parser.add_mutually_exclusive_group(required=True)
+    mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--validate-only", action="store_true", help="validate input, without staging or running Gradle")
-    mode.add_argument("--output", type=Path, help="new .apk output path (must not already exist)")
+    mode.add_argument("--output", type=Path, help="new .apk path (default: output/ID/VERSION/ID-VERSION-VARIANT.apk)")
+    parser.add_argument("--previous-apk", type=Path, help="verify upgrade from an existing signed release APK")
     parser.add_argument("--variant", choices=("debug", "release"), default="debug", help="Gradle build variant (default: debug; release needs Android signing variables)")
-    parser.add_argument('--runtime-candidate', type=Path, help='use a pinned, locally generated runtime candidate for an alternate application ID')
+    parser.add_argument('--runtime-candidate', type=Path, help='reuse a locally relocated runtime (default: automatically relocate for custom app.id)')
     parser.add_argument('--signing-env', type=Path, help='optional dotenv file for release (default: repository .env)')
     args = parser.parse_args(argv)
     try:
         root = Path(os.path.abspath(args.project))
         repo = Path(__file__).resolve().parent.parent
-        if args.output:
-            output = Path(os.path.abspath(args.output))
-            directory_path(output.parent)
-            if (output.suffix.lower() != ".apk" or output.exists() or output.is_symlink()
-                    or output.is_relative_to(root) or output.is_relative_to(repo / "app" / "app" / "src")):
-                raise PackError("--output must be a new .apk file outside the input and Android source trees")
         if args.signing_env and (args.validate_only or args.variant != 'release'):
             raise PackError('--signing-env is only used to build release APKs')
-        if args.runtime_candidate and args.validate_only:
-            raise PackError('--runtime-candidate requires an explicit output')
-        expected_id = experimental_runtime_profile(args.runtime_candidate)['applicationId'] if args.runtime_candidate else APP_ID
+        if args.previous_apk and args.variant != "release":
+            raise PackError("--previous-apk requires --variant release")
+        expected_id = experimental_runtime_profile(args.runtime_candidate)['applicationId'] if args.runtime_candidate else None
         pack = validate_pack(root, expected_id, version=args.version, version_code=args.version_code)
         app = pack.metadata["app"]
+        previous = None
+        if args.variant == "release":
+            pack_output.check_history(release_history(repo, app), app)
+            if args.previous_apk:
+                previous = pack_android.inspect_apk(pack_android.discover(repo), args.previous_apk)
+                pack_output.check_upgrade(previous, app)
         version_info = f"versionName={app['versionName']} versionCode={app['versionCode']}"
         if args.version and args.version_code is None and ("-" in args.version or "+" in args.version):
             print("Note: automatic codes do not distinguish prerelease labels or build metadata. "
                   "Use --version-code for successive builds of the same core version.", file=sys.stderr)
         if args.validate_only:
-            print(f"Valid pack {pack.metadata['packId']} ({len(pack.files)} files) {version_info}")
-        else:
-            build_pack(repo, pack, args.variant, output, args.runtime_candidate, args.signing_env)
             if args.runtime_candidate:
-                print('WARNING: isolated experimental runtime APK; device boot is not verified')
+                with tempfile.TemporaryDirectory() as tmp:
+                    generated = Path(tmp)
+                    (generated / 'assets/packaged').mkdir(parents=True)
+                    stage_experimental_runtime(args.runtime_candidate, generated, repo, app["id"])
+            elif app["id"] != APP_ID:
+                for path, expected in pack_runtime.PINNED.items():
+                    if file_sha256(repo / "app/app/src/main/assets" / path) != expected:
+                        raise PackError(f"unsupported runtime input at {path}")
+                print("Custom ID: pinned inputs verified. Relocation runs at build time (zstd, primary user only).")
+            print(f"Valid pack {pack.metadata['packId']} ({len(pack.files)} files) app.id={app['id']} {version_info}")
+        else:
+            output = output_path(repo, root, args.output, app, args.variant)
+            build_pack(repo, pack, args.variant, output, args.runtime_candidate, args.signing_env, previous)
+            if app['id'] != APP_ID:
+                print('WARNING: isolated experimental runtime APK; primary user only, device boot is not verified')
             print(f"APK: {output} ({version_info})")
     except (ValueError, OSError, zipfile.BadZipFile, KeyError, RecursionError, subprocess.CalledProcessError) as exc:
         print(f"pack-game: {exc}", file=sys.stderr)

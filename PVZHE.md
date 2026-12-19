@@ -11,7 +11,7 @@
 
 本仓库是 [brunodev85/winlator](https://github.com/brunodev85/winlator) 的 fork（LGPL-2.1）。
 
-- 基线版本：**Winlator 11.2**（`app` 子模块 `brunodev85/winlator-app`）
+- 基线版本：**Winlator 11.2**（`app` 源码来自 `brunodev85/winlator-app`）
 - 基线提交：`30aafbd`（Update box64 from installable components）
 - 保留 `upstream` 远端以便跟进上游修复
 
@@ -39,12 +39,12 @@ activity.startActivity(intent);
 
 ```
 pvzhe-for-android/
-├── app/                  # winlator-app 子模块（Android 工程主体）
+├── app/                  # winlator-app 源码（Android 工程主体）
 ├── android_alsa/         # 音频服务（CMake）
 ├── glibc_patches/        # glibc 补丁
 ├── input_controls/       # 上游自带的 .icp 触控配置
-├── vortek/               # Vulkan 渲染器子模块
-├── gladio/               # 图形层子模块
+├── vortek/               # Vulkan 渲染器源码
+├── gladio/               # 图形层源码
 ├── docs/                 # 本项目文档（基线 / 无感规范 / 启动链路 / 构建 / 路线图）
 ├── payload/              # 游戏载荷（gitignore，本地放 3.20.1 文件）
 ├── scripts/              # 构建与打包脚本

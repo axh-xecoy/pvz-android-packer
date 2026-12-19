@@ -1,12 +1,17 @@
 # Build the glibc/AArch64 gladio client without WSL. Does not deploy or replace assets.
 param(
-    [string]$CrossRoot = 'E:\Work\pvzHE\gladio-build',
-    [string]$Ndk = 'C:\DevKit\Android\ndk\29.0.13846066',
+    [string]$CrossRoot = (Join-Path $PSScriptRoot '..\tmp\gladio-build'),
+    [string]$Ndk = '',
     [string]$Output = '',
     [switch]$Portable
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+if (-not $Ndk) {
+    $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
+    if (-not $sdk) { throw 'Set ANDROID_HOME or specify -Ndk for this standalone client build.' }
+    $Ndk = Join-Path $sdk 'ndk/29.0.13846066'
+}
 $source = Join-Path $repo 'gladio'
 $clang = Join-Path $Ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
 $sysroot = Join-Path $CrossRoot 'sysroot'

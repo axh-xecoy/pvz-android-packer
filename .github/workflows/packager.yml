@@ -1,0 +1,38 @@
+name: Packager
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Host tests
+        run: |
+          python -B -m unittest discover -s scripts -p "test*.py"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s scripts/pack-smoke
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B scripts/test-audit-runtime-paths.py
+      - name: Install Android build dependencies
+        run: |
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "platforms;android-35" "build-tools;35.0.0" "ndk;24.0.8215888" "cmake;3.22.1"
+      - name: Build and verify Debug APK using a bundled PE fixture
+        run: |
+          python -B scripts/pack-game.py init tmp/ci-demo --app-id com.winlator
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath scripts/pack-smoke/pack-launch.exe -Destination tmp/ci-demo/D/Game.exe
+          python -B scripts/pack-game.py tmp/ci-demo --version 0.1.0-ci.1 --variant debug
