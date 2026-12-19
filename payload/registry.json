@@ -1,0 +1,32 @@
+[
+  {
+    "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+    "name": "FailureReason",
+    "type": "REG_SZ",
+    "value": ""
+  },
+  {
+    "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+    "name": "Warning",
+    "type": "REG_SZ",
+    "value": ""
+  },
+  {
+    "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+    "name": "MinVidMemory",
+    "type": "REG_DWORD",
+    "value": 6
+  },
+  {
+    "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+    "name": "RecVidMemory",
+    "type": "REG_DWORD",
+    "value": 14
+  },
+  {
+    "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+    "name": "Version",
+    "type": "REG_DWORD",
+    "value": 2
+  }
+]

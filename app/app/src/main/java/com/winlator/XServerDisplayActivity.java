@@ -112,6 +112,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private XServerView xServerView;
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
+    private com.pvzhe.hybrid.WasdPad wasdPad;
     private XEnvironment environment;
     private DrawerLayout drawerLayout;
     private Container container;
@@ -344,6 +345,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus && wasdPad != null) wasdPad.releaseAll();
 
         if (hasFocus) {
             if (capturePointerOnExternalMouse) touchpadView.requestPointerCapture();
@@ -369,6 +371,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onPause() {
+        if (wasdPad != null) wasdPad.releaseAll();
         ForegroundService.onPauseSession(this);
         super.onPause();
         if (environment != null && !isInPictureInPictureMode()) {
@@ -724,8 +727,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsView.setVisibility(View.GONE);
         rootView.addView(inputControlsView);
 
-        setupInputMethodBridge(rootView);
-        com.pvzhe.hybrid.RenderModeBadge.start(this, rootView);
+        if (getIntent().getBooleanExtra("controls_text_input", true)) setupInputMethodBridge(rootView);
+        if (getIntent().getBooleanExtra("controls_wasd", false)) {
+            wasdPad = new com.pvzhe.hybrid.WasdPad(this, xServer);
+            rootView.addView(wasdPad, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.LEFT));
+        }
+        if (getIntent().getBooleanExtra("controls_fps", true)) {
+            com.pvzhe.hybrid.RenderModeBadge.start(this, rootView);
+        }
 
         if (container != null && container.getHUDMode() != FrameRating.Mode.DISABLED.ordinal()) {
             frameRating = new FrameRating(this);

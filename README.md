@@ -4,7 +4,27 @@
 
 仓库直接包含 Android、Gladio 和 Vortek 源码，克隆后在根目录开发、提交和构建。无需初始化子模块。通用入口是 [pack-game.py](scripts/pack-game.py)。
 
-## 快速打包
+## 打包经典杂交版
+
+日常只需编辑 [payload/](payload/)。将自己的游戏文件放到 `payload/game/`，按需创建 `payload/overlay/`。包名、名称、版本和启动路径在根目录的 [pack.json](pack.json) 中。
+
+| 输入 | 用途 |
+| --- | --- |
+| `payload/game/` | 游戏本体，直接放入 `PlantsVsZombies.exe`、`main.pak`、DLL 和字体 |
+| `payload/overlay/` | 覆盖 Wine C 盘。首次部署会替换已有同名文件，含存档 |
+| [payload/registry.json](payload/registry.json) | 注册表项数组，无预填时写 `[]` |
+| [payload/controls.json](payload/controls.json) | 控制文字输入、WASD 和帧率显示 |
+
+在仓库根目录运行以下命令。只传打包参数时默认使用这里的项目。
+
+```powershell
+python scripts/pack-game.py --validate-only
+python scripts/pack-game.py --variant release
+```
+
+Release 需要[配置签名](docs/15-packager-quickstart.md)。后续升级应提高版本编号。游戏和覆盖文件默认不入库，两个 JSON 是可跟踪的配置，请勿写入密码或个人信息。
+
+## 打包其他游戏
 
 使用 Python 3.10+、JDK 21 和 [Android 构建工具](docs/03-build-env.md)。新项目默认使用独立安装包名，需要在 PATH 中提供 `zstd`。在仓库根目录运行以下 PowerShell 命令。
 

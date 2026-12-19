@@ -82,9 +82,10 @@ public class GameProfile {
             screenSize = payload.screenSize;
             presentFlipInvert = payload.presentFlipInvert;
             autoPresentFlip = payload.autoPresentFlip;
-            // WineD3D + Gladio, but without the PvZ-specific registry workaround or tuning.
+            // Packaged games own their registry defaults. Only opt-in titles inherit
+            // the measured WineD3D, Box64 and Gladio environment above.
             force3DAcceleration = false;
-            envVars = "WINEESYNC=1";
+            if (!payload.classicTuning) envVars = "WINEESYNC=1";
             winComponents = Container.DEFAULT_WINCOMPONENTS;
         }
     }

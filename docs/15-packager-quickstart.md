@@ -2,7 +2,46 @@
 
 工具：`scripts/pack-game.py`。按现有仓库的 Android SDK/NDK 配置，使用 Python 3.10+ 和 Gradle 支持的 JDK（本机已验证 JDK 21）。路径可以包含空格；以当前仓库的实际路径为准。
 
-## 准备输入
+## 默认项目与四项自定义内容
+
+不传项目路径或指定仓库根目录时，工具读取根目录的 [pack.json](../pack.json)。该配置使用 `"layout": "payload"`。日常自定义内容放在同一目录中。
+
+```text
+payload/
+├── game/            游戏本体，映射至 D:/PvZ
+├── overlay/         覆盖 Wine C 盘，空目录可省略
+├── registry.json    注册表项数组
+└── controls.json    屏幕控件开关
+```
+
+1. 在 `game/` 下直接放 `PlantsVsZombies.exe`、`main.pak`、`bass.dll`、`gdi42.dll` 和 `fonts/` 等运行文件。无需额外套一层 `PvZ/`。工具将目录挂到 `launch.cwd`，省略时用 `launch.exe` 的父目录。这个布局要求 EXE 在 D 盘的游戏目录内。
+2. 将 `a.txt` 放入 `payload/overlay/aaa/` 会部署为 `C:\aaa\a.txt`。覆盖规则见下文。两个输入目录根部的空文件 `.gitkeep` 只在 Git 中保留目录结构，打包时会跳过。
+3. [registry.json](../payload/registry.json) 顶层直接写数组，格式为下文示例中 `registry` 的值。没有预设时写 `[]`。此布局不接受在 `pack.json` 里重复声明注册表项。
+4. [controls.json](../payload/controls.json) 中的开关只接受 JSON 布尔值。省略单个开关时使用以下默认值。
+
+```json
+{
+  "textInput": true,
+  "wasd": false,
+  "fps": true
+}
+```
+
+`textInput` 控制右上角的输入按钮，关闭后仍可使用实体键盘。`wasd` 在左下角提供方向键，支持同时按住多个按键，失去焦点时释放。`fps` 控制左上角的帧率显示。两个 JSON 都在构建时读入，修改后需要重新打包。
+
+本仓库的 `runtime.tuning` 选用 `pvz-classic`，沿用旧版实测的 WineD3D 单线程提交、Box64 动态翻译和 Gladio 等待与异步刷新设置。其他游戏默认使用 `default`，可单独设置方向和性能选项。经典杂交版的注册表预设只适用于该游戏。
+
+```powershell
+python scripts/pack-game.py --validate-only
+# 配置发布签名后构建。已有同版本发布记录时需递增 versionCode。
+python scripts/pack-game.py --variant release
+# 另建一个同样采用四项输入的独立项目
+python scripts/pack-game.py init 'D:\another-pack' --layout payload --exe 'D:/Game/Game.exe'
+```
+
+当前经典杂交版 3.20.1 的发布编号为 `6040006`。下次若发布 3.20.2，自动编号也为 `6040006`，需同时传入 `--version 3.20.2 --version-code 6040007` 或选择更大的可用编号。
+
+## 传统 C/D 盘布局
 
 在项目根目录执行 `pwsh -File scripts/check-env.ps1 -CustomId` 检查环境。只用旧包名时可以省略 `-CustomId`。也可运行 `python scripts/pack_android.py --custom-id`。
 
@@ -54,7 +93,7 @@ my-pack/
 
 ## 文件覆盖和注册表预填
 
-将 `overlay/` 与 `pack.json` 放在同一目录。`init` 会创建这个目录，已有项目可以自行新建。它指向**本应用、本游戏容器的 Wine C 盘**，与游戏 EXE 的位置无关，不会写入电脑或其他应用。
+传统布局将 `overlay/` 与 `pack.json` 放在同一目录。四项布局在下表所有输入路径前加 `payload/`。`init` 会创建这个目录，已有项目可以自行新建。它指向**本应用、本游戏容器的 Wine C 盘**，与游戏 EXE 的位置无关，不会写入电脑或其他应用。
 
 | 输入文件 | 启动后的位置 |
 | --- | --- |
@@ -65,7 +104,7 @@ my-pack/
 
 **首次声明某个覆盖文件时会替换同名旧文件，包括已有存档。** 只想补缺时放进 `C/`。后续升级会更新仍与上次部署内容相同的文件，保留玩家修改过的内容，缺失的文件会补回。从配置中移除文件不会删除玩家文件。不要用两个目录指向同一文件。路径不能越界或经过符号链接。只有显式的 `overlay/` 可以写入 Wine 的 `windows`，其中 `pack-launch.exe` 和 `pack-launch.dat` 由打包器保留。
 
-注册表项在启动游戏 EXE 前通过 Wine 的 Windows API 写入。在 `pack.json` 顶层增加如下字段，与 `app`、`launch` 同级。
+注册表项在启动游戏 EXE 前通过 Wine 的 Windows API 写入。传统布局在 `pack.json` 顶层增加如下字段，与 `app`、`launch` 同级。四项布局只将方括号及其内容写入 `payload/registry.json`。
 
 ```json
 {

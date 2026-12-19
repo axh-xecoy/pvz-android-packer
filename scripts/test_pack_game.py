@@ -331,6 +331,70 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(packer.main(command), 1)
         self.assertEqual(packer.validate_pack(self.root, "game.test").metadata["packId"], config["packId"])
 
+    def test_payload_layout_round_trip_with_controls_and_registry(self):
+        project = self.temp / "Compact"
+        command = ["init", str(project), "--layout", "payload", "--app-id", "game.test",
+                   "--exe", "D:/PvZ/Game.exe"]
+        self.assertEqual(packer.main(command), 0)
+        source = project / "payload"
+        self.assertEqual({p.name for p in source.iterdir()}, {"game", "overlay", "registry.json", "controls.json"})
+        (source / "game/.gitkeep").touch()
+        (source / "overlay/.gitkeep").touch()
+        (source / "game/Game.exe").write_bytes(executable_bytes())
+        (source / "game/fonts").mkdir()
+        (source / "game/fonts/x.ttf").write_bytes(b"font")
+        (source / "overlay/a.txt").write_bytes(b"root")
+        controls = {"textInput": False, "wasd": True, "fps": False}
+        (source / "controls.json").write_text(json.dumps(controls), encoding="utf-8-sig")
+        rows = [dict(key=r"HKCU\Software\Game", name="test", type="REG_DWORD", value=1)]
+        (source / "registry.json").write_text(json.dumps(rows), encoding="utf-8")
+        pack = packer.validate_pack(project, "game.test")
+        self.assertEqual(pack.input_root, source)
+        doc = packer.stage_pack(pack, self.temp / "compact-staged")
+        self.assertEqual(doc["controls"], controls)
+        self.assertEqual(doc["registry"], [{**rows[0], "mode": "once"}])
+        self.assertEqual(doc["overlays"], ["C/a.txt"])
+        self.assertEqual([f["path"] for f in doc["files"]], ["C/a.txt", "D/PvZ/Game.exe", "D/PvZ/fonts/x.ttf"])
+        self.assertEqual(doc["launch"]["cwd"], "D:/PvZ")
+        with self.assertRaises(packer.PackError):
+            packer.output_path(project, source, source / "game/foo.apk", doc["app"], "debug")
+        (project / "pack.json").unlink()
+        self.assertEqual(packer.main(command), 1)
+        self.assertEqual(json.loads((source / "controls.json").read_text(encoding="utf-8-sig")), controls)
+
+    def test_payload_rejects_invalid_definitions(self):
+        self.config["layout"] = "payload"
+        source = self.root / "payload"
+        (source / "game").mkdir(parents=True)
+        (source / "game/game.exe").write_bytes(executable_bytes())
+        (source / "registry.json").write_text("[]", encoding="utf-8")
+        self.write_config()
+        for data in ('{"wasd": 1}', '{"fps": "false"}', '[]', '{"wsad": true}', '{"fps":true,"fps":false}'):
+            (source / "controls.json").write_text(data, encoding="utf-8")
+            with self.subTest(data=data), self.assertRaisesRegex(packer.PackError, "controls.json"):
+                packer.validate_pack(self.root)
+        (source / "controls.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(packer.validate_pack(self.root).metadata["controls"], packer.DEFAULT_CONTROLS)
+        self.config["registry"] = []
+        self.write_config()
+        with self.assertRaisesRegex(packer.PackError, "registry.json"):
+            packer.validate_pack(self.root)
+        del self.config["registry"]
+        self.config["launch"]["cwd"] = "D:/Other"
+        self.write_config()
+        with self.assertRaisesRegex(packer.PackError, "launch.cwd"):
+            packer.validate_pack(self.root)
+
+    def test_classic_tuning_is_opt_in(self):
+        self.assertNotIn("tuning", packer.validate_pack(self.root).metadata["runtime"])
+        self.config["runtime"]["tuning"] = "pvz-classic"
+        self.write_config()
+        self.assertEqual(packer.validate_pack(self.root).metadata["runtime"]["tuning"], "pvz-classic")
+        self.config["runtime"]["tuning"] = "unknown"
+        self.write_config()
+        with self.assertRaisesRegex(packer.PackError, "runtime.tuning"):
+            packer.validate_pack(self.root)
+
     def test_init_empty_and_multiple_executables(self):
         empty = self.temp / "New"
         self.assertEqual(packer.main(["init", str(empty)]), 0)

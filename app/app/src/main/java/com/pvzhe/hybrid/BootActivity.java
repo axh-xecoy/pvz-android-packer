@@ -155,6 +155,9 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         intent.putExtra("container_id", result.containerId);
         intent.putExtra("exec_path", result.execPath);
         if (packaged) {
+            intent.putExtra("controls_text_input", profile.packagedPayload.textInput);
+            intent.putExtra("controls_wasd", profile.packagedPayload.wasd);
+            intent.putExtra("controls_fps", profile.packagedPayload.fps);
             intent.putExtra("packaged_exe_dos", result.packagedExeDos);
             intent.putExtra("packaged_cwd_dos", result.packagedCwdDos);
         }

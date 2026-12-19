@@ -52,6 +52,8 @@ final class PackagedPayload {
     final String screenSize;
     final boolean presentFlipInvert;
     final boolean autoPresentFlip;
+    final boolean classicTuning;
+    final boolean textInput, wasd, fps;
     private final String manifestSha256;
     private final List<Entry> files;
     private final Set<String> overlays = new HashSet<>();
@@ -96,6 +98,13 @@ final class PackagedPayload {
         require(version >= 1 && version <= 2100000000, "非法 app.versionCode");
 
         JSONObject runtime = manifest.has("runtime") ? manifest.getJSONObject("runtime") : new JSONObject();
+        String tuning = runtime.has("tuning") ? string(runtime, "tuning") : "default";
+        classicTuning = "pvz-classic".equals(tuning);
+        require(classicTuning || "default".equals(tuning), "非法 runtime.tuning");
+        JSONObject controls = manifest.has("controls") ? manifest.getJSONObject("controls") : new JSONObject();
+        textInput = control(controls, "textInput", true);
+        wasd = control(controls, "wasd", false);
+        fps = control(controls, "fps", true);
         require(!runtime.has("profile") || "wined3d-gladio".equals(string(runtime, "profile")),
                 "不支持的 runtime.profile");
         Object flip = runtime.opt("presentFlipInvert");
@@ -602,6 +611,13 @@ final class PackagedPayload {
         long size = integer(obj, "size");
         require(hash.matches("[0-9a-fA-F]{64}") && size >= 0, "非法载荷 SHA-256 或文件大小");
         return new Fingerprint(size, hash.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean control(JSONObject controls, String key, boolean fallback) throws JSONException, IOException {
+        if (!controls.has(key)) return fallback;
+        Object value = controls.get(key);
+        require(value instanceof Boolean, "controls." + key + " 必须是布尔值");
+        return (Boolean) value;
     }
 
     private static String string(JSONObject obj, String key) throws JSONException, IOException {

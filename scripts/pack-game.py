@@ -28,6 +28,7 @@ import pack_signing
 
 APP_ID = "com.winlator"
 PROFILE = "wined3d-gladio"
+DEFAULT_CONTROLS = {"textInput": True, "wasd": False, "fps": True}
 PACK_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,95}")
 SEMVER = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -51,6 +52,7 @@ class Pack:
     metadata: dict
     icon: Path | None
     files: dict
+    input_root: Path
 
 
 def closed_object(value, location, required, optional=()):
@@ -150,7 +152,7 @@ def resolve_relative_file(root, parts, field):
     return path
 
 
-def scan_drives(root):
+def scan_drives(root, game_mount=None):
     files = {}
     dirs = {}
     overlays = set()
@@ -160,6 +162,10 @@ def scan_drives(root):
         seen = set()
         contains_file = False
         for path in sorted(parent.iterdir()):
+            # The two empty input folders must survive a fresh Git checkout.
+            if (game_mount is not None and parent.parent == root and path.name == ".gitkeep"
+                    and stat.S_ISREG(node_mode(path)) and path.stat().st_size == 0):
+                continue
             name = name_check(path.name, str(path))
             key = name_key(name)
             if key in seen:
@@ -186,7 +192,10 @@ def scan_drives(root):
             dirs[tuple(map(name_key, parts))] = parts
         return contains_file
 
-    for drive in ("C", "D", "overlay"):
+    mounts = {"C": ("C",), "D": ("D",), "overlay": ("C",)}
+    if game_mount is not None:
+        mounts = {"game": game_mount, "overlay": ("C",)}
+    for drive, target in mounts.items():
         matches = [entry for entry in root.iterdir() if name_key(entry.name) == drive.lower()]
         if not matches:
             continue
@@ -194,8 +203,29 @@ def scan_drives(root):
             raise PackError(f"the drive directory must be spelled exactly {drive}/ with no aliases")
         if not stat.S_ISDIR(node_mode(matches[0])):
             raise PackError(f"{drive}/ must be a directory")
-        scan(matches[0], ("C" if drive == "overlay" else drive,))
+        if scan(matches[0], target):
+            for i in range(1, len(target)):
+                dirs[tuple(map(name_key, target[:i]))] = target[:i]
     return files, dirs, overlays
+
+
+def load_definition(root, name):
+    path = resolve_relative_file(root, (name,), name)
+    if path.name != name:
+        raise PackError(f"expected exact spelling {name}")
+    with path.open(encoding="utf-8-sig") as stream:
+        try:
+            return json.load(stream, object_pairs_hook=strict_object, parse_constant=reject_constant)
+        except ValueError as exc:
+            raise PackError(f"{name}: {exc}") from exc
+
+
+def controls_config(values):
+    closed_object(values, "controls.json", (), DEFAULT_CONTROLS)
+    for key, value in values.items():
+        if type(value) is not bool:
+            raise PackError(f"controls.json: {key} must be a boolean")
+    return {**DEFAULT_CONTROLS, **values}
 
 
 def registry_entries(rows):
@@ -330,12 +360,11 @@ def resolve_version(app, version, version_code):
 
 def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=None):
     directory_path(root)
-    config = resolve_relative_file(root, ("pack.json",), "pack.json")
-    if config.name != "pack.json":
-        raise PackError("the configuration file must be spelled pack.json")
-    with config.open(encoding="utf-8") as stream:
-        raw = json.load(stream, object_pairs_hook=strict_object, parse_constant=reject_constant)
-    closed_object(raw, "pack.json", ("schemaVersion", "app", "launch"), ("packId", "runtime", "registry"))
+    raw = load_definition(root, "pack.json")
+    closed_object(raw, "pack.json", ("schemaVersion", "app", "launch"), ("packId", "runtime", "registry", "layout"))
+    layout = raw.get("layout", "drives")
+    if layout not in ("drives", "payload"):
+        raise PackError("layout must be drives or payload")
     if type(raw["schemaVersion"]) is not int or raw["schemaVersion"] != 1:
         raise PackError("schemaVersion must be 1")
     app = closed_object(raw["app"], "app", ("id", "name"), ("icon", "versionCode", "versionName"))
@@ -355,8 +384,20 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
     launch = closed_object(raw["launch"], "launch", ("exe",), ("cwd", "args"))
     if launch.get("args", []) != []:
         raise PackError("launch.args must be omitted or [] until runtime quoting is supported")
-    files, dirs, overlays = scan_drives(root)
     exe_request = drive_parts(launch["exe"], "launch.exe")
+    source = root
+    mount = None
+    if layout == "payload":
+        if "registry" in raw:
+            raise PackError("use payload/registry.json instead of inline registry for layout=payload")
+        source = root / "payload"
+        directory_path(source)
+        mount = drive_parts(launch["cwd"], "launch.cwd", directory=True) if "cwd" in launch else exe_request[:-1]
+        if mount[0] != "D" or tuple(map(name_key, exe_request[:len(mount)])) != tuple(map(name_key, mount)):
+            raise PackError("layout=payload requires launch.exe inside the D: game directory (launch.cwd)")
+        raw["registry"] = load_definition(source, "registry.json")
+        controls = controls_config(load_definition(source, "controls.json"))
+    files, dirs, overlays = scan_drives(source, mount)
     file_index = {tuple(map(name_key, path)): path for path in files}
     exe = file_index.get(tuple(map(name_key, exe_request)))
     if not exe or Path(exe[-1]).suffix.lower() != ".exe":
@@ -388,13 +429,19 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
     }
     if "registry" in raw:
         metadata["registry"] = registry_entries(raw["registry"])
+    if layout == "payload":
+        metadata["controls"] = controls
     if overlays:
         metadata["overlays"] = ["/".join(parts) for parts in sorted(overlays)]
     if "runtime" in raw:
-        runtime = closed_object(raw["runtime"], "runtime", (), ("profile", "screenSize", "presentFlipInvert"))
+        runtime = closed_object(raw["runtime"], "runtime", (), ("profile", "screenSize", "presentFlipInvert", "tuning"))
         if runtime.get("profile", PROFILE) != PROFILE:
             raise PackError(f"runtime.profile must be {PROFILE}")
         metadata["runtime"] = {"profile": PROFILE}
+        if "tuning" in runtime:
+            if runtime["tuning"] not in ("default", "pvz-classic"):
+                raise PackError("runtime.tuning must be default or pvz-classic")
+            metadata["runtime"]["tuning"] = runtime["tuning"]
         if 'presentFlipInvert' in runtime:
             if type(runtime['presentFlipInvert']) is not bool and runtime['presentFlipInvert'] != 'auto':
                 raise PackError('runtime.presentFlipInvert must be a boolean or "auto"')
@@ -405,7 +452,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
             if not match or max(map(int, match.groups())) > 8192:
                 raise PackError("runtime.screenSize must be WIDTHxHEIGHT with each dimension in 1..8192")
             metadata["runtime"]["screenSize"] = screen
-    return Pack(metadata, icon, files)
+    return Pack(metadata, icon, files, source)
 
 
 def android_string(text):
@@ -647,6 +694,7 @@ def init_pack(argv):
     parser.add_argument("--app-id", help="stable Android application ID (default: new isolated ID)")
     parser.add_argument("--name", help="display name (default: project directory name)")
     parser.add_argument("--exe", help="Windows path, for example D:/Game/Game.exe")
+    parser.add_argument("--layout", choices=("drives", "payload"), default="drives")
     args = parser.parse_args(argv)
     root = Path(os.path.abspath(args.project))
     pack_id = uuid.uuid4().hex
@@ -658,25 +706,41 @@ def init_pack(argv):
     directory_path(root)
     if any(name_key(p.name) == "pack.json" for p in root.iterdir()):
         raise PackError("pack.json already exists")
-    files, _, _ = scan_drives(root)
+    compact = args.layout == "payload"
+    if compact and any(name_key(p.name) == "payload" for p in root.iterdir()):
+        raise PackError("payload/ already exists, refusing to replace definitions")
+    files = {} if compact else scan_drives(root)[0]
     entries = [windows_path(parts) for parts in files if parts[-1].lower().endswith(".exe")]
     if not args.exe and len(entries) > 1:
         raise PackError("multiple executables, select one with --exe D:/Game/Game.exe")
-    exe = args.exe or (entries[0] if entries else "D:/Game.exe")
+    default_exe = "D:/Game/Game.exe" if compact else "D:/Game.exe"
+    exe = args.exe or (entries[0] if entries else default_exe)
     parts = drive_parts(exe, "--exe")
     if not parts[-1].lower().endswith(".exe"):
         raise PackError("--exe must end with .exe")
     config = {"schemaVersion": 1, "packId": pack_id,
               "app": {"id": package, "name": name, "versionName": "1.0.0"},
               "launch": {"exe": windows_path(parts)}}
-    (root / parts[0]).mkdir(exist_ok=True)
-    (root / "overlay").mkdir(exist_ok=True)
+    if compact:
+        if parts[0] != "D":
+            raise PackError("layout=payload requires an EXE on D:")
+        config["layout"] = "payload"
+        source = root / "payload"
+        source.mkdir()
+        (source / "game").mkdir()
+        (source / "overlay").mkdir()
+        (source / "registry.json").write_text("[]\n", encoding="utf-8")
+        (source / "controls.json").write_text(json.dumps(DEFAULT_CONTROLS, indent=2) + "\n", encoding="utf-8")
+    else:
+        (root / parts[0]).mkdir(exist_ok=True)
+        (root / "overlay").mkdir(exist_ok=True)
     with (root / "pack.json").open("x", encoding="utf-8") as stream:
         json.dump(config, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
     print(f"Created {root / 'pack.json'} (app.id={package}). Entry: {windows_path(parts)}")
     if not entries:
-        print("Copy the game into the drive directory and confirm launch.exe before building.")
+        print("Copy the game into payload/game/." if compact else
+              "Copy the game into the drive directory and confirm launch.exe before building.")
     return 0
 
 
@@ -709,7 +773,8 @@ def main(argv=None):
             print(f"pack-game init: {exc}", file=sys.stderr)
             return 1
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, help="input directory containing pack.json, C/, D/ and optional overlay/")
+    parser.add_argument("project", type=Path, nargs="?", default=Path(__file__).resolve().parent.parent,
+                        help="directory containing pack.json (default: repository root)")
     parser.add_argument("--version", metavar="SEMVER", help="replace pack.json versions with this versionName and an automatic versionCode (e.g. 1.2.3)")
     parser.add_argument("--version-code", type=int, help="override Android versionCode (1..2100000000); use increasing codes for repeated prereleases or builds")
     mode = parser.add_mutually_exclusive_group()
@@ -753,7 +818,7 @@ def main(argv=None):
                 print("Custom ID: pinned inputs verified. Relocation runs at build time (zstd, primary user only).")
             print(f"Valid pack {pack.metadata['packId']} ({len(pack.files)} files) app.id={app['id']} {version_info}")
         else:
-            output = output_path(repo, root, args.output, app, args.variant)
+            output = output_path(repo, pack.input_root, args.output, app, args.variant)
             build_pack(repo, pack, args.variant, output, args.runtime_candidate, args.signing_env, previous)
             if app['id'] != APP_ID:
                 print('WARNING: isolated experimental runtime APK; primary user only, device boot is not verified')

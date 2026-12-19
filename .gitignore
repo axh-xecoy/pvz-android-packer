@@ -1,6 +1,13 @@
-# ---- 游戏载荷（版权原因不入库，仅保留说明） ----
+# ---- 仅保存配置示例，游戏和覆盖文件留在本机 ----
 /payload/*
-!/payload/README.md
+!/payload/registry.json
+!/payload/controls.json
+!/payload/game/
+!/payload/overlay/
+/payload/game/*
+/payload/overlay/*
+!/payload/game/.gitkeep
+!/payload/overlay/.gitkeep
 
 # ---- 本机环境 ----
 local.properties
