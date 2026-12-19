@@ -156,6 +156,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         intent.putExtra("exec_path", result.execPath);
         if (packaged) {
             intent.putExtra("packaged_apk", getApplicationInfo().sourceDir);
+            intent.putExtra("classic_gladio", profile.packagedPayload.classicTuning);
             intent.putExtra("controls_text_input", profile.packagedPayload.textInput);
             intent.putExtra("controls_wasd", profile.packagedPayload.wasd);
             intent.putExtra("controls_fps", profile.packagedPayload.fps);

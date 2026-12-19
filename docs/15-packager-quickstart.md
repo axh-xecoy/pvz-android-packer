@@ -60,7 +60,7 @@ python scripts/pack-game.py --variant release
 python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 ```
 
-当前经典杂交版 3.20.1 的发布编号为 `6040007`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040008` 或选择更大的可用编号。
+当前经典杂交版 3.20.1 的发布编号为 `6040008`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040009` 或选择更大的可用编号。
 
 ## 首次初始化与版本更新
 
@@ -74,6 +74,8 @@ python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 | `controls.json` | 使用当前开关 | 直接使用新版定义，删除的控件不再出现 |
 
 首次发布时即使覆盖目录是空的、注册表是 `[]`，后续更新也不会向已有容器补写。普通重启不替换游戏目录。卸载并清除数据或改用新的 `packId` 会创建独立的初始化环境。
+
+若要预置经典杂交版角色，把同一份存档的 `users.dat`、`user1.dat` 和 `user1.HEd` 放在 `app/overlay/ProgramData/PopCap Games/PlantsVsZombies/pvzHE/yourdata/`。例如旧版 `archive.tar` 顶层已有 `ProgramData/`，只需把其中的存档按原目录解压到 `app/overlay/`。这些文件由本地打包者提供，Git 默认忽略。首次安装会直接读取该角色，升级不改动已有玩家的存档。
 
 **存档应写入 C 盘**，例如 `C:\ProgramData` 或 `AppData`。默认只替换 `D:\PvZ` 内的游戏文件，D 盘其他目录保持原样。更新需要足够空间暂存整份新游戏。打包器先解包并按清单校验每个文件，再一次切换目录，最后清理旧目录。解包、校验或目录切换失败时保留旧目录，下一次启动重试。Wine 的 `C:\windows\pack-launch.exe` 和 `pack-launch.dat` 属于启动器内部文件，更新时仍由打包器管理。
 
@@ -168,10 +170,14 @@ my-pack/
 ```
 
 - 支持 `HKCU`、`HKLM` 和对应的全名。使用 32 位启动器所在的注册表视图，Wine 可能把 `HKLM\\Software` 映射到 `Wow6432Node`。值名写 `""` 表示默认值。不要填写密码或私人凭据，清单可从 APK 中读取。
-- `REG_SZ` 和 `REG_EXPAND_SZ` 使用字符串，`REG_DWORD` 使用 0 到 4294967295 的整数。每包最多 256 项，不允许重复键值。
+- `REG_SZ` 和 `REG_EXPAND_SZ` 使用字符串，`REG_DWORD` 使用 0 到 4294967295 的整数。`REG_BINARY` 使用连续的十六进制字节对，限 1 到 2048 字节，例如 `"00abff"`。每包最多 256 项，不允许重复键值。
 - 每项只接受 `key`、`name`、`type`、`value`。整个列表仅在首次初始化时写入，成功后启动器移除初始化指令。
 
 ## 2D 和 3D 方向切换
+
+经典杂交版通过 `app/registry.json` 在首次安装时设置 `Is3D=1`，并写入当前 WineD3D 显示设备对应的 `Test3D` 缓存（包括二进制 `DisplayGUID`）。更新不会重写这些值，玩家仍可在游戏选项中切换 3D。更换 Wine 版本或显示驱动后需重新验证设备标识和实际画面。
+
+`pvz-classic` 预设使用随包提供的 Gladio 客户端，支持环形缓冲区等待和异步上传。驱动版本参与缓存判断，升级后会重新解压驱动。其他预设继续使用原版 Gladio。客户端源码位于 `gladio/`，重建方法见 `scripts/build-gladio-native.ps1`。
 
 经典杂交版在软件复制帧和 3D 几何绘制帧上使用相反的垂直方向。默认项目已由 `"preset": "pvz-classic"` 启用自动模式。传统布局可配置 `"runtime": {"presentFlipInvert": "auto"}`。自动模式在 Gladio 上按实际绘制请求判断，3D 帧末尾即使又做了复制仍采用 3D 方向。空帧保持上次方向。其他游戏仍可省略该字段或保留原有布尔值。该选项不改变 Android 屏幕旋转设置，也不强制游戏开启 3D。
 
@@ -238,9 +244,9 @@ python scripts/pack-game.py 'D:\my-pack' --variant debug --output 'D:\out\my-gam
 - `id`（传统布局中的 `app.id`）对应 Gradle 的 `applicationId`，是系统用于区分安装的包名。打包器读取它后自动选择运行时。`com.winlator` 直接复用原归档，其他 ID 在临时目录自动生成并完整校验迁移副本。
 - 源码中的 `namespace com.winlator`、Java 类名、Manifest 中的 Activity 和 `Java_com_winlator_…` 等 JNI 符号互相引用。全局替换可能使系统找不到类或原生函数。修改安装 ID 时保留这些引用。
 - `packId` 是游戏载荷的标识，独立于安装包名。更新版本时保持不变。
-- 单独预检自定义 ID 会检查 ID 格式、长度和 8 个源归档哈希。若同时提供 `--runtime-candidate`，会进一步验证该候选包全部内容。自动迁移在构建时执行。校验失败会停止打包，不会回退到旧包名。
+- 单独预检自定义 ID 会检查 ID 格式、长度和 所有锁定的源归档哈希。若同时提供 `--runtime-candidate`，会进一步验证该候选包全部内容。自动迁移在构建时执行。校验失败会停止打包，不会回退到旧包名。
 
-`stage-runtime-relocation.py` 针对八个锁定 SHA-256 的现有归档生成候选包，不修改原文件。`com.xecoy.pvzhe` 实验方案把共同的旧 rootfs 前缀改写为同等字节宽度的应用私有别名；APK 在主用户下自行创建指向自己的 `files/rootfs` 的相对软链接。这样 `PT_INTERP`、`RUNPATH` 和二进制内路径的位置保持不变。`ld.so.cache` 的字符串位置也保持不变，但其排序与加载行为、Wine/XCB 实际调用仍必须真机验证。自定义 ID 支持 Debug 及自己签名的 Release。包名须满足 Android 标识符格式且能放入固定宽度（至多 23 个 ASCII 字符）；当前实现只支持主用户。生成和核验归档需要在 PATH 中有 `zstd`。
+`stage-runtime-relocation.py` 针对锁定 SHA-256 的现有归档生成候选包，不修改原文件。`com.xecoy.pvzhe` 实验方案把共同的旧 rootfs 前缀改写为同等字节宽度的应用私有别名；APK 在主用户下自行创建指向自己的 `files/rootfs` 的相对软链接。这样 `PT_INTERP`、`RUNPATH` 和二进制内路径的位置保持不变。`ld.so.cache` 的字符串位置也保持不变，但其排序与加载行为、Wine/XCB 实际调用仍必须真机验证。自定义 ID 支持 Debug 及自己签名的 Release。包名须满足 Android 标识符格式且能放入固定宽度（至多 23 个 ASCII 字符）；当前实现只支持主用户。生成和核验归档需要在 PATH 中有 `zstd`。
 
 以下是可选的手工流程，适合复用已有迁移目录。
 
@@ -252,7 +258,7 @@ python scripts/pack-game.py 'D:\my-pack' --runtime-candidate artifacts/packager-
 python scripts/pack-game.py 'D:\my-pack' --runtime-candidate artifacts/packager-relocation/xecoy-candidate --variant release --output 'D:\out\my-game-release.apk'
 ```
 
-实验打包会在本次构建的快照上重新比对完整资产树：71 个文件中非迁移资产必须逐字节相同；8 个迁移归档的 3861 个成员逐项检查顺序、类型、权限、链接及内容。仅预定的同宽前缀变更可通过，不能靠提交一份自报哈希的清单夹带其他文件。实验 APK 源归档和最终 APK 已过哈希、签名及旧包私有路径扫描；扫描允许预先记录的第三方 `com.termux` 和 `com.intel.vtune` 字符串，不能据此证明这些路径绝不会被用到。遗留 PvZ Debug 也重新构建成功。PLC110 真机已验证隔离安装、私有 rootfs 别名、载荷部署、Wine 服务启动和 X11 窗口。应用私有目录的两个路径是绑定挂载，必要时按设备号和 inode 验证；文件部署用 `renameat2(RENAME_NOREPLACE)`，因为此设备禁止应用创建硬链接。通用模式现在用可从源码复编的 PE32 helper 在 Wine 中调用 `CreateProcessW`，不再把中文游戏路径交给旧 winhandler。PLC110 上中文 D 盘 EXE、C 盘工作目录、载荷写入、重新启动与 v1→v2 升级均通过；升级后未修改的出厂文件更新，修改过的配置和未追踪存档仍在。同机两个应用 UID 不同，原 `com.winlator` 的安装更新时间保持不变。升级验收从已经建立的实验前缀复测。随后在不存在的第二个 ID `com.xecoy.packprobe` 上完整首次安装，由该 APK 自建 rootfs 和容器；WGL 确认 `GL_VENDOR=ARM`、`GL_RENDERER=Gladio`，像素回读与 `SwapBuffers` 通过，并拍到橙色三角形和蓝色背景。`com.xecoy.pvzhe` 上也通过了同一 WGL 探针。另以两份不同 `packId` 的探针覆装实验 APK：DDraw7 HAL 对新容器返回 `DDRAW7_HAL_OK`（120 次 DrawPrimitive/Blt），但抓取的画面未呈现三角形，不能认定 3D 显示已验收；日志另有 Box64 查找原生 `libEGL.so.1` 的警告。WinMM 探针在另一新容器收到 `WHDR_DONE` 并写出标记，Android 音频历史记录也确认该应用 UID 的 AudioTrack 启动、路由、停止，未进行人工听测。创建两个新容器后，原演示容器的测试存档仍在。
+实验打包会在本次构建的快照上重新比对完整资产树：非迁移资产必须逐字节相同；所有迁移归档的成员逐项检查顺序、类型、权限、链接及内容。仅预定的同宽前缀变更可通过，不能靠提交一份自报哈希的清单夹带其他文件。实验 APK 源归档和最终 APK 已过哈希、签名及旧包私有路径扫描；扫描允许预先记录的第三方 `com.termux` 和 `com.intel.vtune` 字符串，不能据此证明这些路径绝不会被用到。遗留 PvZ Debug 也重新构建成功。PLC110 真机已验证隔离安装、私有 rootfs 别名、载荷部署、Wine 服务启动和 X11 窗口。应用私有目录的两个路径是绑定挂载，必要时按设备号和 inode 验证；文件部署用 `renameat2(RENAME_NOREPLACE)`，因为此设备禁止应用创建硬链接。通用模式现在用可从源码复编的 PE32 helper 在 Wine 中调用 `CreateProcessW`，不再把中文游戏路径交给旧 winhandler。PLC110 上中文 D 盘 EXE、C 盘工作目录、载荷写入、重新启动与 v1→v2 升级均通过；升级后未修改的出厂文件更新，修改过的配置和未追踪存档仍在。同机两个应用 UID 不同，原 `com.winlator` 的安装更新时间保持不变。升级验收从已经建立的实验前缀复测。随后在不存在的第二个 ID `com.xecoy.packprobe` 上完整首次安装，由该 APK 自建 rootfs 和容器；WGL 确认 `GL_VENDOR=ARM`、`GL_RENDERER=Gladio`，像素回读与 `SwapBuffers` 通过，并拍到橙色三角形和蓝色背景。`com.xecoy.pvzhe` 上也通过了同一 WGL 探针。另以两份不同 `packId` 的探针覆装实验 APK：DDraw7 HAL 对新容器返回 `DDRAW7_HAL_OK`（120 次 DrawPrimitive/Blt），但抓取的画面未呈现三角形，不能认定 3D 显示已验收；日志另有 Box64 查找原生 `libEGL.so.1` 的警告。WinMM 探针在另一新容器收到 `WHDR_DONE` 并写出标记，Android 音频历史记录也确认该应用 UID 的 AudioTrack 启动、路由、停止，未进行人工听测。创建两个新容器后，原演示容器的测试存档仍在。
 
 真实游戏验证：以本机 PvZ 3.20.1 原 EXE、`main.pak`、DLL 和字体制作 `com.xecoy.packprobe` 测试包，在 PLC110 上已加载到游戏的「玩家守则」界面。早期测试以 `runtime.presentFlipInvert: true` 修正纯 2D 画面，该固定值不适合运行中切换 3D。现在建议用上面的自动模式。APK 更新后会重置上一个包版本的启动失败计数，存档和容器保持不变。随后在独立测试包中通过触摸及 Android 按键输入建立 `Packsmoke` 档案，进入冒险第 1 章 1-1，实际画面正常。重启测试包后，私有 Wine C 盘的 `users.dat` SHA-256 未变，并回到有既有档案的主菜单；没有验证整关通关或关卡中途进度恢复。Debug APK 在 PLC110 上仍会显示系统的 16 KB 对齐兼容提醒：稳定 APK 和这份测试 APK 都含同一组 24 个 4 KB PT_LOAD 对齐的 Android 宿主库，不能把弹窗当成新包名迁移故障，也不能把 Debug 能运行当作已支持全部 16 KB 设备。使用一次性测试密钥签名的非调试 Release（`com.xecoy.pvzrelease`）也完成了 PLC110 首次安装和启动，进入游戏「新用户」界面，没有继承其它包的档案；应用内创建独立角色并进入冒险 1-1，未显示 Debug 的系统提示。PLC110 的内核页大小是 4096 字节，未卸载其它包验证，也不将此结果外推到真正 16 KB 内核设备。一次性签名仅用于验收，不可当正式签名长期使用。稳定版 APK 前后只读 SHA-256 均与留档一致，未访问其存档。
 

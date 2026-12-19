@@ -1,11 +1,17 @@
 # Build the glibc/AArch64 gladio client without WSL. Does not deploy or replace assets.
+# To rebuild the pvz-classic asset from the repository root:
+# pwsh -File scripts/build-gladio-native.ps1 -ClassicArchive tmp/gladio-1.1-pvz1.tzst
+# For a new revision update the asset, the cache suffix in XServerDisplayActivity,
+# and its SHA-256 pin in pack_runtime.py together.
 param(
     [string]$CrossRoot = (Join-Path $PSScriptRoot '..\tmp\gladio-build'),
     [string]$Ndk = '',
     [string]$Output = '',
+    [string]$ClassicArchive = '',
     [switch]$Portable
 )
 $ErrorActionPreference = 'Stop'
+if ($ClassicArchive -and $Portable) { throw 'The classic archive needs the relocatable Winlator prefix.' }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Ndk) {
     $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
@@ -38,3 +44,26 @@ $sources = @('main', 'gl_calls', 'glx_calls', 'arrays', 'ring_buffer', 'gl_buffe
 & $clang @flags @sources "$lib\libc.so.6" "$lib\libc_nonshared.a"
 if ($LASTEXITCODE -ne 0) { throw "gladio clang failed: $LASTEXITCODE" }
 Write-Host "Native gladio: $Output"
+if ($ClassicArchive) {
+    $strip = Join-Path $Ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe'
+    @'
+import hashlib, io, subprocess, sys, tarfile, tempfile
+from pathlib import Path
+
+strip, source, target = sys.argv[1:]
+with tempfile.TemporaryDirectory() as work:
+    lib = Path(work) / "libGL.so.1.7.0"
+    subprocess.run([strip, "--strip-unneeded", "-o", lib, source], check=True)
+    data = lib.read_bytes()
+archive = io.BytesIO()
+with tarfile.open(fileobj=archive, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+    entry = tarfile.TarInfo("./usr/lib/libGL.so.1.7.0")
+    entry.mode, entry.size = 0o755, len(data)
+    tar.addfile(entry, io.BytesIO(data))
+packed = subprocess.check_output(["zstd", "-q", "-12", "-c"], input=archive.getvalue())
+with open(target, "xb") as f:
+    f.write(packed)
+print(hashlib.sha256(packed).hexdigest(), target)
+'@ | python -B - $strip $Output $ClassicArchive
+    if ($LASTEXITCODE -ne 0) { throw 'Gladio archive creation failed' }
+}

@@ -5,16 +5,29 @@
     "id": "com.xecoy.pvzhe",
     "name": "经典杂交版",
     "versionName": "3.20.1",
-    "versionCode": 6040005
+    "versionCode": 6040008
   },
   "launch": {
     "exe": "D:/PvZ/PlantsVsZombies.exe",
     "cwd": "D:/PvZ"
   },
   "runtime": {
-    "presentFlipInvert": "auto"
+    "presentFlipInvert": "auto",
+    "tuning": "pvz-classic"
   },
   "registry": [
+    {
+      "key": "HKCU\\Software\\PopCap\\PlantsVsZombies",
+      "name": "Is3D",
+      "type": "REG_DWORD",
+      "value": 1
+    },
+    {
+      "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+      "name": "DisplayGUID",
+      "type": "REG_BINARY",
+      "value": "d4cdb2ae416eea43941c8361cc760781"
+    },
     {
       "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
       "name": "FailureReason",

@@ -1,5 +1,17 @@
 [
   {
+    "key": "HKCU\\Software\\PopCap\\PlantsVsZombies",
+    "name": "Is3D",
+    "type": "REG_DWORD",
+    "value": 1
+  },
+  {
+    "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
+    "name": "DisplayGUID",
+    "type": "REG_BINARY",
+    "value": "d4cdb2ae416eea43941c8361cc760781"
+  },
+  {
     "key": "HKCU\\Software\\PopCap\\PlantsVsZombies\\Test3D",
     "name": "FailureReason",
     "type": "REG_SZ",

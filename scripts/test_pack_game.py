@@ -235,7 +235,8 @@ class PackGameTest(unittest.TestCase):
         self.config["registry"] = [
             dict(key=r"HKEY_CURRENT_USER\Software\游戏", name="Path", type="REG_SZ", value='D:\\游戏\\"x"'),
             dict(key=r"hkcu\Software\游戏", name="", type="REG_DWORD", value=0xffffffff),
-            dict(key=r"HKLM\Software\Game", name="Dir", type="REG_EXPAND_SZ", value="%APPDATA%")]
+            dict(key=r"HKLM\Software\Game", name="Dir", type="REG_EXPAND_SZ", value="%APPDATA%"),
+            dict(key=r"HKCU\Software\Game", name="DisplayGUID", type="REG_BINARY", value="00aBff00")]
         self.write_config()
         result = packer.stage_pack(packer.validate_pack(self.root), self.temp / "staged")["registry"]
         self.assertEqual(result[0]["key"], r"HKCU\Software\游戏")
@@ -243,6 +244,14 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(result[0]["value"], self.config["registry"][0]["value"])
         self.assertEqual(result[1]["value"], 0xffffffff)
         self.assertEqual(result[2], self.config["registry"][2])
+        self.assertEqual(result[3]["value"], "00abff00")
+
+    def test_registry_binary_uses_bounded_hex_byte_pairs(self):
+        item = dict(key=r"HKCU\Software\Game", name="Guid", type="REG_BINARY")
+        for value in ("", "a", "0A 00", "GG", "0x01", "01" * 2049, None, 123, [1, 2]):
+            with self.subTest(value=value), self.assertRaises(packer.PackError):
+                packer.registry_entries([{**item, "value": value}])
+        self.assertEqual(packer.registry_entries([{**item, "value": "ab"*2048}])[0]["value"], "ab"*2048)
 
     def test_registry_rejects_invalid_or_ambiguous_entries(self):
         item = dict(key=r"HKCU\Software\Game", name="x", type="REG_DWORD", value=0)

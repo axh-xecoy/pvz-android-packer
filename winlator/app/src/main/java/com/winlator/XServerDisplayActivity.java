@@ -865,7 +865,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             cacheId += graphicsDriver[0]+"-"+graphicsDriverConfig[0].get("version", DefaultVersion.TURNIP);
         }
         else cacheId += graphicsDriver[0]+"-"+DefaultVersion.valueOf(graphicsDriver[0]);
-        cacheId += "-"+graphicsDriver[1]+"-"+DefaultVersion.valueOf(graphicsDriver[1]);
+        // The client revision is part of the cache key so upgrades refresh the
+        // graphics library independently of the player's Wine prefix.
+        boolean classicGladio = GraphicsDrivers.GLADIO.equals(graphicsDriver[1])
+                && getIntent().getBooleanExtra("classic_gladio", false);
+        String glVersion = classicGladio ? DefaultVersion.GLADIO + "-pvz1" : DefaultVersion.valueOf(graphicsDriver[1]);
+        cacheId += "-"+graphicsDriver[1]+"-"+glVersion;
 
         String currentGraphicsDriver = preferences.getString("current_graphics_driver", "");
         boolean changed = !cacheId.equals(currentGraphicsDriver);
@@ -881,7 +886,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             FileUtils.delete(vulkanICDDir);
             vulkanICDDir.mkdirs();
 
-            preferences.edit().putString("current_graphics_driver", cacheId).apply();
+            preferences.edit().remove("current_graphics_driver").apply();
         }
 
         if (graphicsDriver[0].equals(GraphicsDrivers.TURNIP)) {
@@ -914,9 +919,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             case GraphicsDrivers.GLADIO:
                 envVars.put("GLADIO_NO_ERROR", "1");
 
-                if (changed || MainActivity.DEBUG_MODE) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-"+DefaultVersion.GLADIO+".tzst", rootDir);
+                if (changed || MainActivity.DEBUG_MODE) {
+                    if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this,
+                            "graphics_driver/gladio-"+glVersion+".tzst", rootDir)) {
+                        throw new IllegalStateException("Cannot unpack Gladio " + glVersion);
+                    }
+                }
                 break;
         }
+        if (changed) preferences.edit().putString("current_graphics_driver", cacheId).apply();
 
         // 开发用覆盖钩子：/sdcard/PvZHE/libGL.so.1.7.0 存在时用它替换驱动包里的 gladio 客户端。
         // 通用成品不能从共享存储加载原生代码。

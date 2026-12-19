@@ -251,11 +251,15 @@ def registry_entries(rows):
         if kind == "REG_DWORD":
             if type(value) is not int or not 0 <= value <= 0xffffffff:
                 raise PackError(f"{field}.value must be an unsigned 32-bit integer")
+        elif kind == "REG_BINARY":
+            if not isinstance(value, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,2048}", value):
+                raise PackError(f"{field}.value must be 1 to 2048 bytes encoded as hexadecimal pairs")
+            row = {**row, "value": value.lower()}
         elif kind in ("REG_SZ", "REG_EXPAND_SZ"):
             if not isinstance(value, str) or "\0" in value or len(value.encode("utf-16le")) > 8192:
                 raise PackError(f"{field}.value must be a string of up to 4096 UTF-16 units without NUL")
         else:
-            raise PackError(f"{field}.type must be REG_SZ, REG_EXPAND_SZ or REG_DWORD")
+            raise PackError(f"{field}.type must be REG_SZ, REG_EXPAND_SZ, REG_BINARY or REG_DWORD")
         result.append({**row, "key": hive + "\\" + subkey})
     return result
 

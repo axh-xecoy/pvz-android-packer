@@ -199,6 +199,10 @@ final class PackagedPayload {
                 long number = integer(row, "value");
                 require(number >= 0 && number <= 0xffffffffL, "注册表 DWORD 越界");
                 value = String.format(Locale.ROOT, "%08x", number);
+            } else if ("REG_BINARY".equals(kind)) {
+                value = string(row, "value");
+                require(!value.isEmpty() && value.length() <= 4096 && value.length() % 2 == 0
+                        && value.matches("[0-9a-f]+"), "非法 REG_BINARY 十六进制数据");
             } else {
                 require(kind.equals("REG_SZ") || kind.equals("REG_EXPAND_SZ"), "注册表值类型无效");
                 value = string(row, "value");

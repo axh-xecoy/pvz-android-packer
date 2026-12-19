@@ -45,6 +45,13 @@ static void put(HKEY key, const WCHAR *name, DWORD type, const void *data, DWORD
     if (rc) fail(L"Cannot write Wine registry value:", rc);
 }
 
+static unsigned hex_digit(WCHAR digit, unsigned row) {
+    if (digit >= '0' && digit <= '9') return digit - '0';
+    if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
+    fail(L"Invalid hex digit:", row);
+    return 0;
+}
+
 // The initialization tail is supplied only on first deployment.
 static void apply_registry(unsigned pos, unsigned n) {
     unsigned rows = 0;
@@ -65,13 +72,16 @@ static void apply_registry(unsigned pos, unsigned n) {
             DWORD number = 0;
             if (bytes != 9 * sizeof(WCHAR)) fail(L"Invalid DWORD length:", rows);
             for (unsigned j = 0; j < 8; ++j) {
-                unsigned digit = value[j];
-                if (digit >= '0' && digit <= '9') digit -= '0';
-                else if (digit >= 'a' && digit <= 'f') digit -= 'a' - 10;
-                else fail(L"Invalid DWORD digit:", rows);
-                number = (number << 4) | digit;
+                number = (number << 4) | hex_digit(value[j], rows);
             }
             put(key, name, REG_DWORD, &number, sizeof(number));
+        } else if (same(kind, L"REG_BINARY")) {
+            BYTE binary[CAP / 2];
+            unsigned digits = bytes / sizeof(WCHAR) - 1;
+            if (!digits || digits > CAP || digits % 2) fail(L"Invalid binary length:", rows);
+            for (unsigned j = 0; j < digits; j += 2)
+                binary[j / 2] = (BYTE)((hex_digit(value[j], rows) << 4) | hex_digit(value[j + 1], rows));
+            put(key, name, REG_BINARY, binary, digits / 2);
         } else if (same(kind, L"REG_SZ") || same(kind, L"REG_EXPAND_SZ")) {
             put(key, name, same(kind, L"REG_SZ") ? REG_SZ : REG_EXPAND_SZ, value, bytes);
         } else fail(L"Unknown registry type:", rows);
