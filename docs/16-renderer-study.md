@@ -4,6 +4,8 @@
 
 ## 结论
 
+[后续的调度和像素对照](17-fog-scheduling.md)记录了单机绑核实验的适用范围、整帧回传的去向和相邻绘制的状态变化。实验中的核心编号没有用作打包默认值。
+
 优先在现有 WineD3D → Gladio → 系统 GLES 驱动路径中减少上游状态切换和同步。下一步若开发专用路径，让它只接管已验证的 D3D7 绘制子集，最终仍由原来的 X11 窗口和 Android 合成器显示。任何不能保持 3D 的候选均不启用。原版 3D 路径是回退目标。
 
 [GameProfile](../winlator/app/src/main/java/com/pvzhe/hybrid/GameProfile.java) 默认组合是 `vortek,gladio`、`wined3d` 和 Wine 内建 `ddraw`。前两个名字分别指向 Vulkan 和 OpenGL 路径。XServerDisplayActivity 启动 Vortek 服务不意味着 WineD3D 每一帧都经过 Vulkan。现有 GL 请求计数、GLX 交换记录和 GLES 调用指向 Gladio。
