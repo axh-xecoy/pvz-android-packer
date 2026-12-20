@@ -34,6 +34,8 @@
 
 ## 应从哪一层继续
 
+[后续实测](18-fog-gpu-copy.md)定位到每帧只读锁，并在独立包中验证了延迟映射和 GPU 复制的收益及限制。
+
 [Wine 10.10 的 DirectDraw 前缓冲更新](https://github.com/wine-mirror/wine/blob/wine-10.10/dlls/ddraw/surface.c#L117-L144)存在纹理复制和 GDI 等不同路径。[WineD3D 的 FBO 复制实现](https://github.com/wine-mirror/wine/blob/wine-10.10/dlls/wined3d/texture.c#L5586-L5635)会根据操作、格式和资源位置决定是否可以走 GPU。上游源码给出了排查位置，本次 Gladio 日志无法确定是哪个调用方要求读回。
 
 优先跟踪 DirectDraw 的 Blt、Flip、Lock 和 GetDC 及 WineD3D 选择复制路径的条件。如果上层能证明仅需复制、CPU 无需访问，才可尝试直接在 GPU 上复制到目标纹理。仍需验证源和目标格式、方向、透明度、窗口和 3D 自检。不能根据尺寸、纹理编号或前几帧相同就跳过读回。若游戏确实需要 CPU 可读的像素，保留原有同步和返回语义。
