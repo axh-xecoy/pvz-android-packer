@@ -114,6 +114,47 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private TouchpadView touchpadView;
     private com.pvzhe.hybrid.WasdPad wasdPad;
     private XEnvironment environment;
+    private boolean packagedSession;
+    private boolean waitingForWindow;
+    private boolean resumed;
+    private volatile boolean closing;
+    private PreloaderDialog preloaderDialog;
+    private android.app.AlertDialog startupPrompt;
+    private final android.os.Handler startupHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable startupTimeout = this::showStartupTimeout;
+
+    private void scheduleStartupTimeout() {
+        startupHandler.removeCallbacks(startupTimeout);
+        if (packagedSession && resumed && waitingForWindow && !closing && startupPrompt == null) {
+            startupHandler.postDelayed(startupTimeout, 60000L);
+        }
+    }
+
+    private void showStartupTimeout() {
+        if (!resumed || closing || isFinishing() || !waitingForWindow) return;
+        logTime("no application window after 60s");
+        startupPrompt = new android.app.AlertDialog.Builder(this)
+                .setMessage("暂时还没有收到游戏画面。可以继续等待，或结束本次启动后重试。")
+                .setCancelable(false)
+                .setPositiveButton("继续等待", (dialog, which) -> {
+                    startupPrompt = null;
+                    scheduleStartupTimeout();
+                })
+                .setNegativeButton("返回启动页", (dialog, which) -> {
+                    if (waitingForWindow) exit();
+                }).show();
+    }
+
+    private void closeStartupUi() {
+        waitingForWindow = false;
+        startupHandler.removeCallbacks(startupTimeout);
+        if (startupPrompt != null) {
+            startupPrompt.dismiss();
+            startupPrompt = null;
+        }
+        if (preloaderDialog != null) preloaderDialog.close();
+    }
+
     private DrawerLayout drawerLayout;
     private Container container;
     private XServer xServer;
@@ -174,7 +215,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         setContentView(R.layout.xserver_display_activity);
         ForegroundService.startSession(this);
 
-        final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
+        packagedSession = getIntent().hasExtra("packaged_exe_dos");
+        preloaderDialog = new PreloaderDialog(this);
         preferences = PreferenceManager.getDefaultSharedPreferences(this);
         boolean useAndroidClipboardOnWine = preferences.getBoolean("use_android_clipboard_on_wine", false);
         clipboardManager = useAndroidClipboardOnWine ? (ClipboardManager)getSystemService(CLIPBOARD_SERVICE) : null;
@@ -265,6 +307,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);
         }
 
+        waitingForWindow = true;
         preloaderDialog.show(R.string.starting_up);
 
         inputControlsManager = new InputControlsManager(this);
@@ -284,10 +327,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             @Override
             public void onMapWindow(Window window) {
                 logTime("map cls="+window.getClassName()+" "+window.getWidth()+"x"+window.getHeight());
-                if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
-                    xServerView.getRenderer().setCursorVisible(true);
-                    preloaderDialog.closeOnUiThread();
+                if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()
+                        && (!packagedSession || !window.isDesktopWindow())) {
                     flags[0] = true;
+                    xServerView.getRenderer().setCursorVisible(true);
+                    runOnUiThread(() -> {
+                        if (closing) return;
+                        closeStartupUi();
+                        pauseGuestIfBackground();
+                    });
                 }
 
                 if (flags[1] && window.attributes.isViewable() && window.isDesktopWindow()) {
@@ -325,12 +373,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     logTime("step: changeWineAudioDriver");
                     changeWineAudioDriver();
                 }
+                if (closing) return;
                 logTime("step: setupXEnvironment");
                 setupXEnvironment();
                 logTime("step: setupXEnvironment done");
             }
             catch (Throwable t) {
                 android.util.Log.e("PVZHE", "startup failed", t);
+                if (packagedSession) runOnUiThread(this::exit);
             }
         });
     }
@@ -371,6 +421,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onResume() {
         super.onResume();
+        resumed = true;
+        scheduleStartupTimeout();
         if (environment != null) {
             xServerView.onResume();
             environment.onResume();
@@ -382,11 +434,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public void onPause() {
         if (wasdPad != null) wasdPad.releaseAll();
         ForegroundService.onPauseSession(this);
+        resumed = false;
+        startupHandler.removeCallbacks(startupTimeout);
         super.onPause();
         if (environment != null && !isInPictureInPictureMode()) {
-            environment.onPause();
+            if (!packagedSession || (!waitingForWindow && !closing)) environment.onPause();
             xServerView.onPause();
         }
+    }
+
+    // Do not suspend a partially launched Wine process tree. A window can
+    // arrive before or after the fully started environment is published.
+    private void pauseGuestIfBackground() {
+        if (packagedSession && !resumed && !waitingForWindow && environment != null
+                && !isInPictureInPictureMode()) environment.onPause();
     }
 
     @Override
@@ -397,6 +458,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        closing = true;
+        closeStartupUi();
         com.pvzhe.hybrid.PerfLog.stop();
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
@@ -485,6 +548,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void exit() {
+        if (closing || isFinishing()) return;
+        closing = true;
+        if (packagedSession) {
+            // BootActivity owns manual retry. Restarting the launcher here
+            // would silently spawn another Wine session, even in background.
+            closeStartupUi();
+            finish();
+            return;
+        }
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
 
@@ -584,7 +656,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
         }
 
-        environment = new XEnvironment(this, rootFS);
+        XEnvironment environment = new XEnvironment(this, rootFS);
+        if (!packagedSession) this.environment = environment;
         environment.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
         UnixSocketConfig x11Socket = UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH);
         envVars.put("WINLATOR_X11_SOCKET", x11Socket.path);
@@ -623,7 +696,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         guestProgramLauncherComponent.setEnvVars(envVars);
-        guestProgramLauncherComponent.setTerminationCallback((status) -> exit());
+        guestProgramLauncherComponent.setTerminationCallback(status -> {
+            logTime("guest launcher exited status=" + status);
+            runOnUiThread(this::exit);
+        });
         environment.addComponent(guestProgramLauncherComponent);
 
         if (isGenerateWineprefix()) {
@@ -634,9 +710,31 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             envVars.putAll(overrideEnvVars);
             overrideEnvVars = null;
         }
-        environment.startEnvironmentComponents();
-
-        winHandler.start();
+        if (packagedSession) {
+            if (closing) return;
+            try {
+                environment.startEnvironmentComponents();
+                // Resolving localhost in WinHandler.start requires a worker thread.
+                if (!closing) winHandler.start();
+            }
+            catch (Throwable t) {
+                environment.stopEnvironmentComponents();
+                throw t;
+            }
+            runOnUiThread(() -> {
+                if (closing) {
+                    winHandler.stop();
+                    environment.stopEnvironmentComponents();
+                    return;
+                }
+                this.environment = environment;
+                pauseGuestIfBackground();
+            });
+        }
+        else {
+            environment.startEnvironmentComponents();
+            winHandler.start();
+        }
         envVars.clear();
         graphicsDriver = null;
         dxwrapperConfig = null;

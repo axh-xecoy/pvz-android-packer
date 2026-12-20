@@ -3,7 +3,16 @@
 > 路径均相对于仓库根 `pvzhe-for-android/`。
 > Android 工程根 = `winlator/`，模块目录 = `winlator/app/`。
 
-## 目标链路
+## 当前打包版的启动与恢复
+
+入口是 `com.pvzhe.hybrid.BootActivity`。准备好容器后，它将 EXE、工作目录、APK 路径和控件配置传给 `XServerDisplayActivity`。以下等待时间从显示页进入前台起算，不包含首次解包。
+
+- 只显示 Wine 桌面或任务栏时仍在等待。首个有类名、可渲染且不属于 `explorer.exe` 的窗口会关闭启动提示。这个条件也允许显示应用自己的错误框。
+- 连续在前台等 60 秒仍未出现窗口，可以继续等，也可以结束本次启动，返回启动页。切到后台暂停计时，回来重新计时。等待期间若收到窗口，自动收起提示。
+- 启动组件报错、启动进程结束或手动退出后，返回启动页，点击后再启动。重试会重建原生渲染进程，不清除容器、存档或用户设置。
+- 真机排查时同时检查 `PVZHE` 日志中的 `setupXEnvironment done`、`map cls=`、`guest launcher exited` 和系统 `events` 缓冲区的 `am_kill`。仅看到 `wineserver` 和 `explorer.exe` 不能说明游戏仍在运行。
+
+## 早期设计参考
 
 ```
 Launcher（桌面图标）
@@ -45,7 +54,7 @@ activity.startActivity(intent);
 | 9 | `winlator/app/src/main/assets/pvzhe/game/` | 游戏载荷（gitignore），首次解到 `D:\PvZ` | P0 |
 | 10 | `winlator/app/src/main/assets/pvzhe/pvz.icp` | PvZ 专用触控配置 | P2 |
 | 11 | `services/ForegroundService` + `BootActivity` | 保活策略：切后台不销毁容器 | P2 |
-| 12 | `BootActivity` | watchdog：进程消失自动重进 + 日志落盘 | P2 |
+| 12 | `BootActivity` | 启动超时提示，退出后由用户手动重试 | P2 |
 
 ## 预置容器配置（写死，不弹窗）
 

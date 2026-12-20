@@ -28,6 +28,7 @@ import java.util.List;
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String guestExecutable;
     private static int pid = -1;
+    private static long generation;
     private EnvVars envVars;
     private String box64Preset = Box64Preset.CONSERVATIVE;
     private Callback<Integer> terminationCallback;
@@ -39,7 +40,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             stop();
             extractBox64File();
             copyDefaultBox64RCFile();
-            pid = execGuestProgram();
+            pid = execGuestProgram(++generation);
+            if (pid < 0 && com.pvzhe.hybrid.GameProfile.isPackagedBuild(environment.getContext())) {
+                throw new IllegalStateException("Could not start guest launcher");
+            }
         }
     }
 
@@ -47,6 +51,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     public void stop() {
         synchronized (lock) {
             if (pid != -1) {
+                generation++;
                 Process.killProcess(pid);
                 pid = -1;
             }
@@ -85,7 +90,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         this.box64Preset = box64Preset;
     }
 
-    private int execGuestProgram() {
+    private int execGuestProgram(long session) {
         RootFS rootFS = environment.getRootFS();
         File rootDir = rootFS.getRootDir();
 
@@ -136,6 +141,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         return ProcessHelper.exec(command, envVars, rootDir, (status) -> {
             synchronized (lock) {
+                if (session != generation) return;
                 pid = -1;
             }
             if (terminationCallback != null) terminationCallback.call(status);

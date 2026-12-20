@@ -295,6 +295,7 @@ public abstract class ProcessHelper {
         ArrayList<PStat> result = new ArrayList<>();
         int parentPID = Os.getpid();
 
+        int uid = Os.getuid();
         for (String pid : pids) {
             try (Scanner scanner = new Scanner(new FileInputStream("/proc/"+pid+"/stat"))) {
                 PStat pstat = new PStat();
@@ -341,15 +342,17 @@ public abstract class ProcessHelper {
                     }
                 }
 
-                if (pstat.parentPID == parentPID || pstat.pid > parentPID) {
+                // Wine helpers reparent to init and PIDs wrap. Restrict signals
+                // to this app's UID even when the game has a lower PID.
+                if (pstat.pid != parentPID && Os.stat("/proc/" + pid).st_uid == uid) {
                     pstat.name = getProcessName(pstat.pid);
                     if (pstat.name.isEmpty()) pstat.name = pstat.shortName;
                     pstat.guestProcess = pstat.name.contains("wine") || pstat.name.contains(".exe");
                     result.add(pstat);
                 }
             }
-            catch (Exception e) {
-                return Collections.emptyList();
+            catch (Exception ignored) {
+                // A disappearing process must not prevent resuming the others.
             }
         }
 

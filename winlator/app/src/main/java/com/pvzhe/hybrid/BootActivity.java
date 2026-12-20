@@ -36,6 +36,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     private ProgressBar progressView;
     private boolean started;
     private boolean launched;
+    private boolean waitingForRetry;
     private boolean packaged;
 
     @Override
@@ -58,7 +59,15 @@ public class BootActivity extends Activity implements Provisioner.Progress {
                 subtitle.setVisibility(View.GONE);
             }
         }
-        if (packaged || !requestStoragePermission()) start();
+        if (packaged && savedInstanceState != null && savedInstanceState.getBoolean("launched")) {
+            launched = true;
+        } else if (packaged || !requestStoragePermission()) start();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("launched", launched || waitingForRetry);
     }
 
     private boolean requestStoragePermission() {
@@ -175,10 +184,19 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         if (launched && statusView != null) {
             // 从游戏界面退回来 = 启动失败或用户退出
             launched = false;
+            waitingForRetry = true;
+            progressView.setVisibility(View.INVISIBLE);
             statusView.setText("游戏已退出\n点击重新启动");
             statusView.setOnClickListener(v -> {
                 statusView.setOnClickListener(null);
+                waitingForRetry = false;
+                progressView.setVisibility(View.VISIBLE);
                 statusView.setText("正在启动…");
+                if (packaged) {
+                    // Recreate process-wide native renderer state only on explicit retry.
+                    com.winlator.core.AppUtils.restartApplication(this);
+                    return;
+                }
                 started = false;
                 start();
             });
