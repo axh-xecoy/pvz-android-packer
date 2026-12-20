@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse
 
 
-def instrument(root):
+def instrument(root, batch=False):
     edits = {}
 
     def replace(filename, old, new):
@@ -105,6 +105,9 @@ struct d3d_device
 
     for filename in ("submission.inc", "readback.inc"):
         edits[root / filename] = Path(__file__).with_name(filename).read_text(encoding="utf-8")
+    if batch:
+        from batch import add_batch
+        add_batch(root, edits, replace)
     for path, text in edits.items():
         path.write_text(text, encoding="utf-8")
 
@@ -112,4 +115,6 @@ struct d3d_device
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ddraw", type=Path)
-    instrument(parser.parse_args().ddraw)
+    parser.add_argument("--batch", action="store_true")
+    args = parser.parse_args()
+    instrument(args.ddraw, args.batch)

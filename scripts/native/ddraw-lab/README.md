@@ -34,3 +34,26 @@ python summarize.py ../../../docs/benchmarks/plc110-fog-submission.csv
 ```
 
 汇总脚本只适用于本次计时口径和字段，校验每段的时间范围、模式、直方图、分位数及计数器后按总时长合并。
+
+## 可选的图集合批对照
+
+用 `python instrument.py --batch <干净副本中 dlls/ddraw 的路径>` 加入[图集实验](../../../docs/20-fog-atlas.md)。此构建额外识别三个小写 ASCII 字母。它们都保留模式 7 的读回和提交优化。日志中 `m=7`，用 `batch` 区分。
+
+| trial.mode | batch | 行为 |
+|---|---:|---|
+| 7 | 0 | 维持原提交顺序，逐次绘制 |
+| a | 1 | 只合并同纹理绘制 |
+| b | 2 | 使用图集，合并同页绘制 |
+| c | 3 | 使用图集，每次立即提交 |
+
+先做模式 9 的像素核对。切至 b 建立图集并核对画面，再开始交错计时。采样要求 `errors`、`mapfail`、`fail` 和 `off` 为零。`offered` 是进入队列判断的原始绘制次数，`accepted` 是被队列接收的次数，`atlas` 只计使用图块的次数，`batches` 是队列实际提交数，包含单次提交。计时段内实际提交次数应等于 `offered - accepted + batches`。模式 7 不进队列，直接使用 `draw` 计数。
+
+当前代码包含颜色回退，首版 CSV 只作为对照记录。本地测试使用实际队列和边缘填充函数，用模拟纹理代替 Wine 对象。覆盖跨图块合并、UV 换算、三角形顶点顺序、行距、边缘填充、彩色顶点回退、不支持的状态和队列上限。不能替代真机图像对照。
+
+```sh
+gcc -std=c11 -O2 -Wall -Wextra -Werror test-atlas.c -o test-atlas.exe
+./test-atlas.exe
+python summarize.py ../../../docs/benchmarks/plc110-fog-atlas.csv
+python summarize.py ../../../docs/benchmarks/plc110-fog-atlas-fixed.csv
+python summarize.py ../../../docs/benchmarks/plc110-menu-atlas-fixed.csv
+```

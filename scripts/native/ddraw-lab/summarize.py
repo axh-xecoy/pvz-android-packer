@@ -7,6 +7,20 @@ from pathlib import Path
 
 MODES = ("baseline", "GPU", "state", "GPU+state", "vertices", "GPU+vertices",
          "D3D7", "GPU+D3D7")
+BATCH_MODES = {"a": "same texture", "b": "atlas batch", "c": "atlas single"}
+
+
+def check_batches(block, mode, data):
+    if mode == 7:
+        valid = not any(data[k] for k in ("offered", "accepted", "batches", "atlas", "copies"))
+    else:
+        valid = (0 < data["batches"] <= data["accepted"] <= data["offered"]
+                 and 0 <= data["atlas"] <= data["accepted"]
+                 and bool(data["atlas"]) == (mode in ("b", "c"))
+                 and (data["batches"] == data["accepted"]) == (mode == "c")
+                 and data["offered"] - data["accepted"] + data["batches"] == data["d3d_draw"])
+    if not valid:
+        raise ValueError(f"{block}: inconsistent batch counters")
 
 
 def percentile(histogram, q):
@@ -30,8 +44,12 @@ def read_blocks(path):
                 if not 0 <= ms <= 255 or n <= 0 or ms in hist:
                     raise ValueError(f"{block}: invalid histogram")
                 hist[ms] = n
+            code = row.pop("mode")
+            key = code if code in BATCH_MODES else int(code)
+            mode = 7 if key in BATCH_MODES else key
             data = {k: float(v) if "." in v else int(v) for k, v in row.items()}
-            mode = data["mode"]
+            if key in BATCH_MODES or "offered" in data:
+                check_batches(block, key, data)
             if mode not in range(8) or not last < data["first_t"] < data["last_t"]:
                 raise ValueError(f"{block}: unknown mode or overlapping times")
             last = data["last_t"]
@@ -47,7 +65,7 @@ def read_blocks(path):
                     or bool(mode & 4) != bool(data["reuse"])
                     or not 0 <= data["reuse"] <= data["d3d_draw"]):
                 raise ValueError(f"{block}: counters inconsistent with expected scene or mode")
-            groups[mode].append((data, hist))
+            groups[key].append((data, hist))
     return groups
 
 
@@ -70,8 +88,9 @@ if __name__ == "__main__":
     parser.add_argument("csv", type=Path)
     groups = read_blocks(parser.parse_args().csv)
     print("mode          runs  swaps  swap/s  p50 p95 p99   >50ms  CPU_ms   draws  reuse")
-    for key in (0, 1, 6, 7, 2, 4, 3, 5):
+    for key in (0, 1, 6, 7, 2, 4, 3, 5, *BATCH_MODES):
         if key in groups:
-            print(f"{MODES[key]:13} {len(groups[key]):4} " +
+            label = BATCH_MODES[key] if key in BATCH_MODES else MODES[key]
+            print(f"{label:13} {len(groups[key]):4} " +
                   "{:6} {:7.2f}  {:3} {:3} {:3} {:6.2f}% {:7.2f} {:7.1f} {:5.1f}%".format(
                       *summarize(groups[key])))
