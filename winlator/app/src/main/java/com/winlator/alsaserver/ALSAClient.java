@@ -31,7 +31,7 @@ public class ALSAClient {
     private int position;
     private int bufferSize;
     private byte frameBytes;
-    private short previousUnderrunCount = 0;
+    private int previousUnderrunCount = 0;
     private int bufferCapacity;
     private ByteBuffer sharedBuffer;
     private ByteBuffer auxBuffer;
@@ -162,7 +162,7 @@ public class ALSAClient {
             do {
                 try {
                     bytesWritten = audioTrack.write(data, data.remaining(), AudioTrack.WRITE_BLOCKING);
-                    if (bytesWritten < 0) break;
+                    if (bytesWritten <= 0) break;
                     increaseBufferSizeIfUnderrunOccurs();
                 }
                 catch (Exception e) {
@@ -177,11 +177,13 @@ public class ALSAClient {
     }
 
     private void increaseBufferSizeIfUnderrunOccurs() {
+        // Once full, querying the native track after every PCM write cannot help.
+        if (bufferSize >= bufferCapacity) return;
         int underrunCount = audioTrack.getUnderrunCount();
-        if (underrunCount > previousUnderrunCount && bufferSize < bufferCapacity) {
-            previousUnderrunCount = (short)underrunCount;
-            bufferSize += framesPerBuffer;
-            audioTrack.setBufferSizeInFrames(bufferSize);
+        if (underrunCount > previousUnderrunCount) {
+            previousUnderrunCount = underrunCount;
+            int actual = audioTrack.setBufferSizeInFrames(Math.min(bufferSize + framesPerBuffer, bufferCapacity));
+            if (actual > 0) bufferSize = actual;
         }
     }
 

@@ -20,6 +20,7 @@ typedef struct GLContext {
     pthread_t requestHandlerThread;
     bool running;
     bool enableBgraPack;
+    bool enableBgraStream;
     ArrayBuffer inputBuffer;
     ArrayBuffer outputBuffer;
 
@@ -34,7 +35,7 @@ typedef struct GLContext {
     GLuint savedDSAId;
 } GLContext;
 
-extern GLContext* createGLContext(JNIEnv* env, jobject obj, int clientFd, jstring packFlag);
+extern GLContext* createGLContext(JNIEnv* env, jobject obj, int clientFd, jstring packFlag, bool enableBgraStream);
 extern void destroyGLContext(JNIEnv* env, GLContext* context);
 extern GLXContext* createGLXContext(JNIEnv* env, int contextId, GLXContext* sharedContext, jstring hostCachePath);
 extern void destroyGLXContext(GLXContext* glxContext);

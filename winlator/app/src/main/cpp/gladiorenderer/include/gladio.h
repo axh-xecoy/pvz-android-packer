@@ -128,12 +128,36 @@ static inline bool gl_send(RingBuffer* ring, short requestCode, void* data, int 
 }
 
 static inline bool gl_recv(RingBuffer* ring, short* outRequestCode, ArrayBuffer* data) {
+    /* The producer can still publish header and data separately. Consume
+       only complete contiguous packets here. A partial or wrapped packet
+       must release the header first, using the original split reader. */
+    uint32_t head = atomic_load_explicit(ring->head, memory_order_relaxed);
+    uint32_t ready = atomic_load_explicit(ring->tail, memory_order_acquire) - head;
+    uint32_t offset = head & (ring->bufferSize - 1);
+    if (ready >= HEADER_SIZE && ring->bufferSize - offset >= HEADER_SIZE) {
+        const char *src = (const char *)ring->buffer + offset;
+        int length;
+        memcpy(&length, src + 2, sizeof(length));
+        if (length >= 0 && (uint32_t)length <= ready - HEADER_SIZE &&
+            (uint32_t)length <= ring->bufferSize - offset - HEADER_SIZE) {
+            if (outRequestCode) memcpy(outRequestCode, src, sizeof(*outRequestCode));
+            ArrayBuffer_rewind(data);
+            if (length) {
+                ENSURE_ARRAY_CAPACITY(length, data->capacity, data->buffer, 1);
+                memcpy(data->buffer, src + HEADER_SIZE, length);
+                data->size = length;
+            }
+            atomic_store_explicit(ring->head, head + HEADER_SIZE + length, memory_order_release);
+            return true;
+        }
+    }
     char header[HEADER_SIZE] = {0};
     bool result = RingBuffer_read(ring, header, HEADER_SIZE);
     if (!result) return false;
 
-    if (outRequestCode != NULL) *outRequestCode = *(short*)(header + 0);
-    int size = *(int*)(header + 2);
+    if (outRequestCode) memcpy(outRequestCode, header, sizeof(*outRequestCode));
+    int size;
+    memcpy(&size, header + 2, sizeof(size));
 
     ArrayBuffer_rewind(data);
 

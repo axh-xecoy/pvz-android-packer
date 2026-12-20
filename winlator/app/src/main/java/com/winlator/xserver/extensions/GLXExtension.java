@@ -89,7 +89,8 @@ public class GLXExtension extends Extension {
 
         String packFlag = com.pvzhe.hybrid.GameProfile.isPackagedBuild(xServer.activity) ? null
                 : new File(xServer.activity.getFilesDir(), "bgra-pack.txt").getAbsolutePath();
-        long context = createGLContext(client.fd, packFlag);
+        boolean stream = xServer.activity.getIntent().getBooleanExtra("classic_gladio", false);
+        long context = createGLContext(client.fd, packFlag, stream);
         if (context != 0) contexts.put(contextId, context);
     }
 
@@ -403,7 +404,7 @@ public class GLXExtension extends Extension {
         }
     }
 
-    private native long createGLContext(int clientFd, String packFlag);
+    private native long createGLContext(int clientFd, String packFlag, boolean stream);
 
     private native void destroyGLContext(long contextPtr);
 

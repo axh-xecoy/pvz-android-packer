@@ -1,4 +1,5 @@
 #include "gl_context.h"
+#include "bgra_stream.h"
 #include "gl_renderer.h"
 #include "gl_dsa.h"
 #include "sysvshared_memory.h"
@@ -473,10 +474,11 @@ static void* requestHandlerThread(void* param) {
     return NULL;
 }
 
-GLContext* createGLContext(JNIEnv* env, jobject obj, int clientFd, jstring packFlag) {
+GLContext* createGLContext(JNIEnv* env, jobject obj, int clientFd, jstring packFlag, bool enableBgraStream) {
     GLContext* context = calloc(1, sizeof(GLContext));
     if (!context) return NULL;
     context->clientFd = clientFd;
+    context->enableBgraStream = enableBgraStream;
     context->enableBgraPack = loadBgraPackFlag(env, packFlag);  /* Once per connection. */
 
     int shmFds[2];
@@ -752,6 +754,7 @@ typedef struct BgraUploadGroup {
     int stride;
     size_t destination;
     bool packed;
+    bool stream;
     uint8_t packedOffsets[VERTEX_ATTRIB_COUNT];
 } BgraUploadGroup;
 
@@ -830,6 +833,11 @@ static bool prepareBgraUploadGroup(GLContext* context, int drawCount, int first,
         __atomic_fetch_or(&g_bgraPackChecks, packChecks, __ATOMIC_RELAXED);
     }
     group->packed = bgraPackEnabled && packChecks == BGRA_PACK_CHECKED;
+    /* WineD3D appends to a 512 KiB interleaved VBO. Only use the private
+       stream when every inline attribute is a normalized, per-vertex BGRA
+       field. In particular, never unsynchronize indexed or instanced draws. */
+    group->stream = context->enableBgraStream && !group->packed && packChecks == BGRA_PACK_CHECKED &&
+                    commonStride == 32 && destination + commonBytes <= BGRA_STREAM_SIZE;
     if (group->packed) {
         const unsigned char* source = firstPayload;
         for (int vertex = 0; vertex < drawCount; vertex++) {
@@ -884,6 +892,7 @@ bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount,
                    prepareBgraUploadGroup(context, drawCount, trimFirst, &group);
     if (grouped && groupPerfOn) glPerfSub(3, glPerfNow() - groupStart);
     bool groupUploaded = false;
+    int remaining = grouped ? group.count : 0;
 
     GLClientState* clientState = &currentRenderer->clientState;
     for (int i = 0, j; i < clientState->vao->maxEnabledAttribs; i++) {
@@ -901,7 +910,7 @@ bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount,
             if (groupedBgra) {
                 oldArrayBuffer = clientState->vao->buffer[indexOfGLTarget(GL_ARRAY_BUFFER)];
                 if (clientState->vao->bgraBuffer == 0) glGenBuffers(1, &clientState->vao->bgraBuffer);
-                glBindBuffer(GL_ARRAY_BUFFER, clientState->vao->bgraBuffer);
+                if (!groupUploaded || !group.stream) glBindBuffer(GL_ARRAY_BUFFER, clientState->vao->bgraBuffer);
                 if (!groupUploaded) {
                     int pe = glPerfEnabled();
                     unsigned long long ts0 = pe ? glPerfNow() : 0;
@@ -922,25 +931,26 @@ bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount,
                         }
                         else g_bgraRepValid = 0;
                     }
-                    size_t bufSize = group.destination + (size_t)group.bytes;
                     unsigned long long orphanStart = pe ? glPerfNow() : 0;
-                    glBufferData(GL_ARRAY_BUFFER, bufSize, NULL, GL_STREAM_DRAW);
+                    size_t bufSize = reserveBgra(&clientState->vao->bgraEnd, group.stream,
+                            group.destination, group.bytes);
                     unsigned long long ts1 = pe ? glPerfNow() : 0;
-                    glBufferSubData(GL_ARRAY_BUFFER, group.destination, group.bytes, group.scratch);
-                    if (pe) {
-                        unsigned long long ts2 = glPerfNow();
+                    writeBgra(&clientState->vao->bgraEnd, group.stream, group.destination, group.bytes, group.scratch);
+                    if (pe && bufSize) {
+                        g_vaAllocSum += bufSize;
+                        g_vaAllocN++;
+                        if (bufSize > g_vaAllocMax) g_vaAllocMax = bufSize;
                         __atomic_fetch_add(&g_bgraOrphanN, 1, __ATOMIC_RELAXED);
                         __atomic_fetch_add(&g_bgraOrphanBytes, bufSize, __ATOMIC_RELAXED);
                         __atomic_fetch_add(&g_bgraOrphanNanos, ts1 - orphanStart, __ATOMIC_RELAXED);
                         if (group.packed) __atomic_fetch_add(&g_bgraPackedN, 1, __ATOMIC_RELAXED);
+                    }
+                    if (pe) {
                         glPerfSub(3, ts1 - ts0);
-                        glPerfSub(4, ts2 - ts1);
+                        glPerfSub(4, glPerfNow() - ts1);
                         glPerfCount(2, 1);                /* BGRA group_n */
                         glPerfCount(3, group.count - 1);  /* save_orphan */
                         glPerfCount(7, group.bytes);
-                        g_vaAllocSum += bufSize;
-                        g_vaAllocN++;
-                        if (bufSize > g_vaAllocMax) g_vaAllocMax = bufSize;
                         if ((unsigned long long)trimFirst > g_vaFirstMax) g_vaFirstMax = trimFirst;
                     }
                     groupUploaded = true;
@@ -952,6 +962,7 @@ bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount,
                 }
             }
             else if (vertexAttrib->size == GL_BGRA) {
+                clientState->vao->bgraEnd = 0;
                 int pe = glPerfEnabled();
                 unsigned long long ts0 = pe ? glPerfNow() : 0;
                 uint64_t off = (uint64_t)vertexAttrib->pointer;
@@ -1070,6 +1081,7 @@ bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount,
             }
 
             glVertexAttribPointer(location, size, vertexAttrib->type, vertexAttrib->normalized, nativeStride, pointer);
+            if (groupedBgra && group.stream && --remaining > 0) continue;
             if (oldArrayBuffer || groupedBgra) {
                 glBindBuffer(GL_ARRAY_BUFFER, oldArrayBuffer ? oldArrayBuffer->id : 0);
             }

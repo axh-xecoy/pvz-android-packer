@@ -34,6 +34,7 @@ typedef struct GLVertexArrayObject {
     GLBuffer* buffer[MAX_BUFFER_TARGETS];
     GLuint bgraBuffer;
 #ifdef GL_SERVER
+    uint32_t bgraEnd; /* End of the last streamed range, zero after any other upload. */
     bool sawNonzeroDivisor;  /* Sticky for this native VAO's lifetime. */
 #endif
 } GLVertexArrayObject;
