@@ -508,9 +508,11 @@ class PackGameTest(unittest.TestCase):
         with patch.object(packer.subprocess, "run", side_effect=fake_gradle) as gradle, \
                 patch.object(packer.pack_android, "discover"), \
                 patch.object(packer.pack_android, "inspect_apk", return_value=identity), \
+                patch.object(packer.pack_android, "verify_alignment", return_value=[]) as verify_alignment, \
                 patch.object(packer.pack_output.subprocess, "check_output", return_value="revision"):
             packer.build_pack(repo, pack, "debug", output)
             gradle.assert_called_once()
+            verify_alignment.assert_called_once()
         self.assertTrue(zipfile.is_zipfile(output))
         _, checksum, report = packer.pack_output.paths(output)
         sha = hashlib.sha256(output.read_bytes()).hexdigest()

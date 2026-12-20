@@ -60,7 +60,7 @@ python scripts/pack-game.py --variant release
 python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 ```
 
-当前经典杂交版 3.20.1 的发布编号为 `6040008`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040009` 或选择更大的可用编号。
+当前经典杂交版 3.20.1 的发布编号为 `6040009`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040010` 或选择更大的可用编号。
 
 ## 首次初始化与版本更新
 
@@ -221,13 +221,21 @@ python scripts/pack-game.py 'D:\my-pack' --variant debug --output 'D:\out\my-gam
 
 - `*.apk`，已用 SDK 的 apksigner 验签，并用 aapt2 核对包名和两个版本字段。Release 还会与所选密钥别名的证书核对。
 - `*.apk.sha256`，包含 APK 的 SHA-256 和文件名。
-- `*.apk.build-info.json`，记录安装 ID、版本、证书指纹、文件哈希、构建时间、Git 提交和工作区状态。`arm64ElfBelow16KB` 列出未满足 16 KB ELF 段对齐的宿主库。静态检查不能替代真机兼容验证。
+- `*.apk.build-info.json`，记录安装 ID、版本、证书指纹、文件哈希、构建时间、Git 提交和工作区状态。成功构建时 `arm64ElfBelow16KB` 应为空数组。
 
 工具**不会安装 APK**。新增 C/D 文件只进入本次 APK 的生成目录；不会改动运行时源码目录。APK 内按内容 SHA-256 存放 ASCII 名称的资产，清单保留真实 Windows 路径；生成后重新核对 APK 内清单和每一份数据。
 
 打包器默认 `debug`，使用 Android 调试签名。`--variant release` 与关卡构建器使用同一组签名变量：`KEYSTORE_PATH`、`KEYSTORE_PASS`、`KEY_ALIAS`、`KEY_PASS`。可复制仓库的 [.env.example](../.env.example) 为 `.env`，也可在 CI 直接注入环境变量，或用 `--signing-env` 指定独立文件。环境变量优先于同名文件值；文件内相对证书路径以该文件所在目录为准。旧 `GAME_PACK_*` 仍可作为另一整组变量使用。请保管自己的私钥，不要提交 `.env` 或密钥库。原始 Gradle 构建不再内置旧签名；若要更新已有安装，必须使用与原安装一致的证书。
 
 **不要安装到已有同包名稳定版的手机上做首版测试。** 即使名称、图标不同，同一个安装包名也不能并存。要并存安装，请使用下面的自定义 ID 流程。
+
+## 16 KB 内存页检查
+
+`pack-game.py` 对签名后的 Debug 和 Release APK 都会检查 `lib/arm64-v8a/` 中每个 ELF 文件的加载段对齐、文件偏移与虚拟地址的对应关系、RELRO 尾页是否误覆盖可写数据，并运行 `zipalign -c -P 16 4`。不合格时会停止打包，不生成发布记录。参见 [Android 内存页指南](https://developer.android.com/guide/practices/page-sizes)。
+
+游戏包固定使用 ALSA。MIDI 合成使用 [FluidSynth 2.6.4 及其配套库](../winlator/app/src/main/cpp/midihandler/fluidsynth/README.md)。单独运行原始 Gradle 工程且不传 `gamePackDir` 时仍会包含 `src/legacy/` 中的 PulseAudio 13 和模块，保留原有的音频驱动选项。该旧版构建仍包含 5 个未对齐库。
+
+以上检查只覆盖 Android 宿主库及 APK 文件布局。Wine、Box64 和游戏本体仍需在 `adb shell getconf PAGE_SIZE` 返回 `16384` 的 ARM64 设备上验证启动、音频及 3D 画面。此前记录中的 24 个对齐告警来自旧版游戏包。
 
 ## 验证
 

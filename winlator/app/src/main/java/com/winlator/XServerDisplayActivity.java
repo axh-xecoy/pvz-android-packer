@@ -252,6 +252,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (intent.hasExtra("exec_path")) win32AppWorkarounds.applyStartupWorkarounds(FileUtils.getName(intent.getStringExtra("exec_path")));
             }
 
+            if (!BuildConfig.HAS_PULSEAUDIO) audioDriver = AudioDrivers.ALSA;
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             // 由 profile 控制 GLX 画面的垂直方向修正。
             com.pvzhe.hybrid.GameProfile presentProfile = com.pvzhe.hybrid.GameProfile.last;
@@ -1284,7 +1285,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File rootDir = rootFS.getRootDir();
         FileUtils.delete(new File(rootDir, "/opt/apps"));
         TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "rootfs_patches.tzst", rootDir);
-        TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "pulseaudio.tzst", new File(getFilesDir(), "pulseaudio"));
+        if (BuildConfig.HAS_PULSEAUDIO) {
+            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "pulseaudio.tzst", new File(getFilesDir(), "pulseaudio"));
+        }
         WineUtils.applySystemTweaks(this, wineInfo);
         container.putExtra("dxwrapper", null);
         container.putExtra("desktopTheme", null);

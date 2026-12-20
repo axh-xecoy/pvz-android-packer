@@ -19,6 +19,10 @@ class AndroidTools:
     aapt: Path
     signer: Path
 
+    @property
+    def zipalign(self):
+        return self.aapt.with_name("zipalign" + self.aapt.suffix)
+
 
 def discover(repo, custom=False):
     local = repo / "winlator/local.properties"
@@ -37,7 +41,7 @@ def discover(repo, custom=False):
     java = Path(home) / "bin" / ("java" + exe) if home else Path(shutil.which("java")).resolve()
     build = sdk / "build-tools/35.0.0"
     tools = AndroidTools(java, java.with_name("keytool" + exe), build / ("aapt2" + exe), build / "lib/apksigner.jar")
-    required = [tools.java, tools.keytool, tools.aapt, tools.signer, sdk / "platforms/android-35/android.jar",
+    required = [tools.java, tools.keytool, tools.aapt, tools.signer, tools.zipalign, sdk / "platforms/android-35/android.jar",
                 sdk / "ndk/24.0.8215888/source.properties", sdk / "cmake/3.22.1/bin" / ("cmake" + exe),
                 repo / "winlator/gradle/wrapper/gradle-wrapper.jar"]
     missing = [str(path) for path in required if not path.is_file()]
@@ -84,27 +88,61 @@ def check_identity(actual, app, expected_certificate):
         raise ValueError("APK signing certificate differs from the configured release key")
 
 
+PAGE_16K = 16384
+PT_LOAD = 1
+PT_GNU_RELRO = 0x6474e552
+PF_W = 2
+
+
 def underaligned_arm64(apk):
-    """Static ELF diagnostic only. ZIP alignment and device behavior are separate."""
+    """Check host AArch64 LOAD mappings and trailing RELRO pages, not Wine assets."""
     result = []
+    found = False
     with zipfile.ZipFile(apk) as archive:
         for path in archive.namelist():
             if not path.startswith("lib/arm64-v8a/") or not path.endswith(".so"):
                 continue
+            found = True
             with archive.open(path) as lib:
                 header = lib.read(64)
-                if len(header) < 64 or header[:6] != b"\x7fELF\x02\x01":
+                if (len(header) < 64 or header[:6] != b"\x7fELF\x02\x01"
+                        or struct.unpack_from("<H", header, 18)[0] != 183):
                     raise ValueError(f"invalid ARM64 ELF header: {path}")
                 offset, = struct.unpack_from("<Q", header, 32)
                 size, count = struct.unpack_from("<HH", header, 54)
-                if size != 56 or offset + size * count > archive.getinfo(path).file_size:
+                if size != 56 or offset < 64 or offset + size * count > archive.getinfo(path).file_size:
                     raise ValueError(f"invalid ELF program header table: {path}")
                 lib.seek(offset)
-                for kind, _, start, address, _, _, _, align in struct.iter_unpack("<II6Q", lib.read(size * count)):
-                    if kind == 1 and (align < 16384 or (start - address) % 16384):
-                        result.append(Path(path).name)
-                        break
+                segments = list(struct.iter_unpack("<II6Q", lib.read(size * count)))
+            loads = [s for s in segments if s[0] == PT_LOAD]
+            if not loads:
+                raise ValueError(f"missing ELF LOAD segment: {path}")
+            if any(align < PAGE_16K or align & (align - 1) or (start - address) % align
+                   for _, _, start, address, _, _, _, align in loads):
+                result.append(Path(path).name)
+                continue
+            # mprotect rounds RELRO up to a full page. A later writable
+            # section in the same LOAD must not occupy that trailing page.
+            for kind, _, _, address, _, _, length, _ in segments:
+                end = address + length
+                if kind == PT_GNU_RELRO and length and end % PAGE_16K and any(
+                        flags & PF_W and base <= address and end < base + mem
+                        for _, flags, _, base, _, _, mem, _ in loads):
+                    result.append(Path(path).name)
+                    break
+    if not found:
+        raise ValueError("missing ARM64 native libraries in APK")
     return sorted(result)
+
+
+def verify_alignment(tools, apk):
+    errors = underaligned_arm64(apk)
+    if errors:
+        raise ValueError("ARM64 ELF 16 KB alignment failed (LOAD or RELRO): " + ", ".join(errors))
+    check = subprocess.run([tools.zipalign, "-c", "-P", "16", "4", apk], capture_output=True)
+    if check.returncode:
+        raise ValueError("APK ZIP alignment failed: zipalign -c -P 16 4")
+    return errors
 
 
 if __name__ == "__main__":

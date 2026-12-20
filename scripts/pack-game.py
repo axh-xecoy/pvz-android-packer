@@ -708,12 +708,10 @@ def build_pack(repo, pack, variant, output, runtime_candidate=None, signing_file
         verify_apk(snapshot, generated, metadata, runtime_hashes)
         identity = pack_android.inspect_apk(tools, snapshot)
         pack_android.check_identity(identity, app, certificate)
-        libraries = pack_android.underaligned_arm64(snapshot)
+        libraries = pack_android.verify_alignment(tools, snapshot)
         pack_output.publish(repo, snapshot, output, identity, variant, metadata["packId"],
                             file_sha256(snapshot), libraries, history)
-        if libraries:
-            print(f"WARNING: {len(libraries)} ARM64 libraries below 16 KB alignment; see build-info.json",
-                  file=sys.stderr)
+        print("Verified 16 KB alignment: ARM64 ELF LOAD/RELRO and APK ZIP")
         print(f"Verified signer SHA-256: {identity['certificateSha256']}")
 
 

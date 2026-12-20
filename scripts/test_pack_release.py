@@ -71,17 +71,52 @@ class ReleaseTest(unittest.TestCase):
             with patch("subprocess.check_output", return_value=invalid), self.assertRaises(ValueError):
                 pack_android.inspect_apk(tools, self.apk)
 
-    def test_elf_diagnostic_is_scoped_to_host_libraries(self):
+    @staticmethod
+    def elf(*segments):
         header = bytearray(64)
         header[:6] = b"\x7fELF\x02\x01"
+        struct.pack_into("<H", header, 18, 183)
         struct.pack_into("<Q", header, 32, 64)
-        struct.pack_into("<HH", header, 54, 56, 1)
+        struct.pack_into("<HH", header, 54, 56, len(segments))
+        return header + b"".join(struct.pack("<II6Q", *s) for s in segments)
+
+    def test_elf_diagnostic_is_scoped_to_host_libraries(self):
         with zipfile.ZipFile(self.apk, "w") as archive:
             archive.writestr("assets/arm64-v8a/guest.so", b"irrelevant")
             for size in (4096, 16384):
-                entry = struct.pack("<II6Q", 1, 0, 0, 0, 0, 0, 0, size)
-                archive.writestr(f"lib/arm64-v8a/lib{size}.so", header + entry)
-        self.assertEqual(pack_android.underaligned_arm64(self.apk), ["lib4096.so"])
+                entry = self.elf((1, 0, 0, 0, 0, 0, 0, size))
+                archive.writestr(f"lib/arm64-v8a/lib{size}.so", entry)
+            archive.writestr("lib/arm64-v8a/liboffset.so", self.elf((1, 0, 0, 4096, 0, 0, 0, 16384)))
+        self.assertEqual(pack_android.underaligned_arm64(self.apk), ["lib4096.so", "liboffset.so"])
+        with self.assertRaisesRegex(ValueError, "lib4096.so"):
+            pack_android.verify_alignment(None, self.apk)
+
+    def test_relro_must_not_protect_following_writable_data(self):
+        with zipfile.ZipFile(self.apk, "w") as archive:
+            for name, mem, relro in [("shared", 8192, 4096), ("end", 4096, 4096), ("page", 20000, 16384)]:
+                elf = self.elf((1, 6, 0, 16384, 0, 0, mem, 16384),
+                               (0x6474e552, 4, 0, 16384, 0, 0, relro, 1))
+                archive.writestr(f"lib/arm64-v8a/lib{name}.so", elf)
+        self.assertEqual(pack_android.underaligned_arm64(self.apk), ["libshared.so"])
+
+    def test_empty_or_malformed_host_libraries_fail_closed(self):
+        for entry in (None, b"not ELF", self.elf()):
+            with zipfile.ZipFile(self.apk, "w") as archive:
+                if entry is not None:
+                    archive.writestr("lib/arm64-v8a/libtest.so", entry)
+            with self.assertRaises(ValueError):
+                pack_android.underaligned_arm64(self.apk)
+
+    def test_zip_alignment_is_required_even_if_elf_passes(self):
+        tools = pack_android.AndroidTools(*map(Path, ("java", "keytool", "bin/aapt2.exe", "jar")))
+        with zipfile.ZipFile(self.apk, "w") as archive:
+            archive.writestr("lib/arm64-v8a/libtest.so", self.elf((1, 5, 0, 0, 0, 0, 0, 16384)))
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 1
+            with self.assertRaisesRegex(ValueError, "ZIP alignment"):
+                pack_android.verify_alignment(tools, self.apk)
+            run.assert_called_once_with([Path("bin/zipalign.exe"), "-c", "-P", "16", "4", self.apk],
+                                        capture_output=True)
 
 
 if __name__ == "__main__":

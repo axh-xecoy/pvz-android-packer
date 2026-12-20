@@ -53,6 +53,7 @@ android {
         // with validated runtime assets and a matching private rootfs alias.
         applicationId = experimentalAppId ?: 'com.winlator'
         buildConfigField 'boolean', 'EXPERIMENTAL_RUNTIME', experimentalAppId == null ? 'false' : 'true'
+        buildConfigField 'boolean', 'HAS_PULSEAUDIO', gamePackDir == null ? 'true' : 'false'
         minSdkVersion 26
         targetSdkVersion 28
         versionCode 1
@@ -99,6 +100,18 @@ android {
     // AGP 8 起 BuildConfig 默认不生成，代码里用它取 applicationId
     buildFeatures {
         buildConfig true
+    }
+
+    // Only the legacy Winlator UI exposes a PulseAudio driver. Packaged
+    // games use Android ALSA, including packs with the original application ID.
+    if (gamePackDir == null) {
+        sourceSets.main.jniLibs.srcDir 'src/legacy/jniLibs'
+        sourceSets.main.assets.srcDir 'src/legacy/assets'
+    }
+
+    // Match extractNativeLibs=true. AGP 8.4 must not mmap unaligned ZIP entries.
+    packaging {
+        jniLibs.useLegacyPackaging = true
     }
 
     // 游戏资源已经是压缩过的加密包，再压一遍只会拖慢构建和安装
@@ -161,7 +174,7 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.4.0'
     implementation 'androidx.preference:preference:1.2.1'
     implementation 'com.google.android.material:material:1.4.0'
-    implementation 'com.github.luben:zstd-jni:1.5.2-3@aar'
+    implementation 'com.github.luben:zstd-jni:1.5.7-11@aar'
     implementation 'org.tukaani:xz:1.7'
     implementation 'org.apache.commons:commons-compress:1.20'
     implementation 'androidx.lifecycle:lifecycle-process:2.5.1'
