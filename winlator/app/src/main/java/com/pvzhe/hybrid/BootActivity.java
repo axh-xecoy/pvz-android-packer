@@ -192,6 +192,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
             intent.putExtra("classic_gladio", profile.packagedPayload.classicTuning);
             intent.putExtra("optimized_classic", profile.packagedPayload.optimizedClassic);
             intent.putExtra("gles_scene", profile.packagedPayload.glesScene);
+            intent.putExtra("legacy_d3d7", profile.packagedPayload.legacyD3D7);
             intent.putExtra("cmp_box64", profile.packagedPayload.cmpBox64);
             intent.putExtra("controls_json", profile.packagedPayload.controlsJson);
             intent.putExtra("packaged_exe_dos", result.packagedExeDos);

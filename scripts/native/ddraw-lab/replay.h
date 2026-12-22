@@ -58,7 +58,12 @@ static int place_tiles(struct tl_frame *f)
 
 static int valid_header(const struct tl_header *h)
 {
-    return h->magic == TL_MAGIC && !h->errors && h->width == 1080 && h->height == 600 &&
+    return h->magic == TL_MAGIC && !h->errors &&
+#ifdef PVZ_SCENE
+            scene_canvas(h->width, h->height) &&
+#else
+            h->width == 1080 && h->height == 600 &&
+#endif
             h->draws && h->draws <= MAX_DRAWS && h->vertices <= MAX_VERTICES &&
             h->states && h->states <= MAX_STATES && h->textures <= MAX_TEXTURES;
 }

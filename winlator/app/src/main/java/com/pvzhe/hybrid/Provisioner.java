@@ -30,6 +30,10 @@ import java.util.concurrent.TimeUnit;
  * 所有步骤幂等：已完成的部分直接跳过，所以每次冷启动调用它也只花几十毫秒。
  */
 public class Provisioner {
+    public static void syncD3D7(Context context, Container container, RootFS root, boolean enabled) throws IOException {
+        PackagedPayload.syncD3D7(context, container, root, enabled);
+    }
+
     private static final String PACK_ID_EXTRA = "packagedPayloadId";
 
     public interface Progress {

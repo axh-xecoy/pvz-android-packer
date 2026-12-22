@@ -141,8 +141,8 @@ static void process_marker(const unsigned char *data, int size)
 #ifdef PVZ_SCENE_STATS
     if (error) ++rejected; else ++accepted;
     if (((accepted + rejected) % 64) == 1 || (error && rejected <= 4))
-        STAT("accepted=%u rejected=%u error=%d draws=%u batches=%u", accepted, rejected,
-                error, frame.h.draws, batch.draws);
+        STAT("accepted=%u rejected=%u error=%d draws=%u batches=%u canvas=%ux%u", accepted, rejected,
+                error, frame.h.draws, batch.draws, frame.h.width, frame.h.height);
 #endif
     int result = state == COMMITTING ? (error ? FAILED_AFTER_DRAW : RETURNED) : REJECTED;
     __atomic_compare_exchange_n(&slot->status, &state, result, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);

@@ -9,7 +9,8 @@ import struct
 PRESET = 'pvz-classic-optimized'
 RENDERER = 'pvz-classic-renderer'
 GLES = 'pvz-classic-gles'
-GLES_DLL = 'd48539c226bc036dab773578ad2e700f1e8b7e52c74960aaec5027c5a71bd5dd'
+GLES_DLL = '16c2135cb13f90a4066260e9177e7fabfec5dd5ccce9f95727d38303e9a315fa'
+D3DIM700_DLL = '9b225c24cc7f53e350f654be35357601755dbf223a666aef4c76dbfc056f3ab0'
 RENDERER_DLL = 'ce96c500e71fdedc0d09b54e61935ea0bb9f7db5aee464c86325ed087ff80d54'
 ORIGINAL = 'dbb1251b225bb5079c0b24b71625d8901cf26dadbddbb2d8180bfb8be9cd9da4'
 CODE = 'a7b5a6661309f1801fb13cc5917aa3ce9ccb061398b11e8c9abe2be1c24587a2'
@@ -75,6 +76,27 @@ def detect_renderer(exe: Path) -> PvZProfile | None:
     if _DIRECTDRAW <= found and _PVZ & found:
         return PvZProfile(digest.hexdigest(), _canvas(pushes, stores))
     return None
+
+
+def legacy_d3d7(module: Path) -> bool:
+    """Recognize the legacy font renderer's system DLL lookups, independent of EXE version."""
+    if module.stat().st_size > 16 * 1024 * 1024:
+        return False
+    data = module.read_bytes().lower()
+    return all(s in data for s in (b'd3dim700.dll', b'direct3dcreatedevice', b'directdrawcreateex'))
+
+
+def legacy_modules(blobs: Path | None = None):
+    pair = {}
+    for name, path, expected in (('ddraw.dll', *renderer_spec(GLES)),
+                                 ('d3dim700.dll', MODULES / 'd3dim700.dll', D3DIM700_DLL)):
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f'Unexpected legacy module: {path.name}')
+        if blobs is not None:
+            (blobs / expected).write_bytes(data)
+        pair[name] = {'sha256': expected, 'size': len(data)}
+    return pair
 
 
 def verify(digest, expected, what):

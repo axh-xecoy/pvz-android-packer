@@ -92,10 +92,21 @@ app/
 运行 `python scripts/pack-game.py --validate-only`。若输出 `Detected PvZ DirectDraw`，请查看同一行的虚拟桌面尺寸、渲染预设和 Box64 版本。
 
 - **画布尺寸**由程序中反复出现的宽高参数推断。两类证据不一致或有多个候选时沿用默认的 1080×600。遇到黑屏、裁切或识别错误，优先核对游戏的原始分辨率。手动填写的 `screenSize` 优先，例如 `"screenSize": "880x600"`。
-- **渲染优化**要求工作目录与 EXE 同目录，且没有自带 `ddraw.dll` 或 `d3dim700.dll`。满足条件时默认启用 [Box64 scan](59-dual-scan.md)。1080×600 使用支持 [Gladio 直接渲染](48-gles-scene.md) 的模块，其他尺寸使用 [WineD3D 图集合批模块](35-adreno-atlas.md)。
+- **渲染优化**要求工作目录与 EXE 同目录，且没有自带 `ddraw.dll` 或 `d3dim700.dll`。满足条件时默认启用 [Box64 scan](59-dual-scan.md) 和 [Gladio 直接渲染](48-gles-scene.md)。渲染器按本帧的 D3D7 目标尺寸投影。视口不匹配或场景不支持时，未提交的绘制交回 Wine。
+- **旧版中文字体**需要保留游戏附带的 `gdi42.dll` 和 `font/`。打包器检测到旧版 D3D7 设备创建接口后，在应用私有 Wine 容器的 `SysWOW64` 部署适配组件，游戏目录不再重复放置。换成无需适配的版本时会恢复打包器管理的 Wine 组件。无需更改系统语言或安装额外字体。
 - **已有补丁**会原样保留。游戏可能通过系统路径加载 DirectDraw，光看游戏目录里有没有 `ddraw.dll` 无法确认实际加载了哪一份。
 
 如需手动指定，显式的 `preset` 会关闭整套自动选择。`pvz-classic` 使用 Wine 内置 DirectDraw，`pvz-classic-gles` 和 [pvz-classic-renderer](35-adreno-atlas.md) 会加入渲染 DLL。[pvz-classic-optimized](32-classic-release.md) 仅适用于指定版本，会修改打包副本中的 EXE。32 位 x86 程序可以显式指定 `box64` 为 `cmp` 或 `scan`。如需恢复内置 Box64，可显式指定 `preset` 并省略 `box64`。
+
+**兼容性实测**（荣耀 ANY-AN00，Adreno 619）。以下独立测试包均直接启动原始游戏 EXE，使用相同的 3D 注册表初始值，未附带桌面启动器。测试范围仅到启动和菜单。
+
+| 游戏样本 | 桌面尺寸 | 进程实际加载的 DirectDraw | 观察结果 |
+| --- | --- | --- | --- |
+| 中文原版，含 `gdi42.dll` 和 `font/` | 800×600 | SysWOW64 中的适配 DLL | “点击开始”“新用户”和按钮中文正常 |
+| 杂交版 2.0 | 880×600 | 游戏目录中的优化 DLL | 同包名覆盖中文原版后，Wine 组件恢复，GLES 直接提交成功，新用户界面中文正常 |
+| 杂交版 2.6.1、3.19 | 1080×600 | 游戏目录中的优化 DLL | GLES 通道已连接，玩家守则页正常显示 |
+
+前两个样本使用 1080×600 时均出现持续黑屏。中文原版在关闭打包器优化、使用 Wine 内置 DirectDraw 时仍有乱码。以上结果只适用于所测样本，其他汉化补丁、存档或设备可能有不同结果。
 
 ### 打包命令
 
@@ -107,7 +118,7 @@ python scripts/pack-game.py --variant release
 python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 ```
 
-本仓库经典杂交版 3.20.1 的配置编号为 `6040025`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040026` 或选择更大的可用编号。
+本仓库经典杂交版 3.20.1 的配置编号为 `6040027`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040028` 或选择更大的可用编号。
 
 ## 首次初始化与版本更新
 

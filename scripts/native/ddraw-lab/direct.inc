@@ -118,7 +118,11 @@ static void direct_begin(struct d3d_device *d)
     if (live_mode < 4) retry_delay = retry_skip = 0;
     if (retry_skip) { --retry_skip; return; }
     if (live_mode < 3 || !s || s->draw_texture || s->sub_resource_idx || s->dc ||
+#ifdef PVZ_SCENE_H
+            !scene_canvas(s->surface_desc.dwWidth, s->surface_desc.dwHeight) ||
+#else
             s->surface_desc.dwWidth != 1080 || s->surface_desc.dwHeight != 600 ||
+#endif
             s->surface_desc.ddpfPixelFormat.dwRGBBitCount != 32 ||
             s->surface_desc.ddpfPixelFormat.dwRBitMask != 0xff0000 ||
             s->surface_desc.ddpfPixelFormat.dwGBitMask != 0xff00 ||

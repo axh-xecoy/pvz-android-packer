@@ -6,6 +6,20 @@ HERE = Path(__file__).resolve().parent
 
 
 def prepare(work, common):
+    # Some legacy d3dim700 clients intercept this export to install their
+    # texture renderer. Wine normally calls d3d_device_create internally.
+    path = work / "ddraw.c"
+    source = path.read_text()
+    start = source.index("static HRESULT WINAPI d3d7_CreateDevice(")
+    body = source.index("{", start)
+    end = source.index("\n}", body) + 2
+    signature = source[start:body]
+    export = signature.replace("static HRESULT WINAPI d3d7_CreateDevice",
+                               "__attribute__((noinline)) HRESULT WINAPI Direct3DCreateDevice")
+    export = export.replace("**device)", "**device, IUnknown *outer)")
+    path.write_text(source[:start] + export + source[body:end] + "\n\n" + signature +
+                    "{\n    return Direct3DCreateDevice(iface, riid, surface, device, NULL);\n}" + source[end:])
+
     (work / "scene.h").write_bytes((common / "scene.h").read_bytes())
     (work / "scene-reclaim.inc").write_bytes((HERE / "scene-reclaim.inc").read_bytes())
     path = work / "producer.inc"

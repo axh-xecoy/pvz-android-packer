@@ -1,4 +1,4 @@
-"""Build the optional Classic 3.20.1 payload in a clean directory, never in app/game."""
+"""Build the standalone PvZ renderers or the optional 3.20.1 payload outside app/game."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -143,12 +143,30 @@ def build(args, work):
         run('llvm-dlltool', '-m', 'i386', '-k', '-d', dll+'.def', '-l', dll+'.lib')
     spec = source('dlls/ddraw/ddraw.spec').read_text()
     api = re.findall(r'@ stdcall (?:-private )?(\w+)\(', spec)
+    if args.scene:
+        api.append('Direct3DCreateDevice')
     (work/'ddraw.def').write_text('LIBRARY ddraw.dll\nEXPORTS\n' +
         '\n'.join(n for n in api if not n.startswith('Dll') or n == 'DllGetClassObject') + '\n')
     run('ld.lld', '-m', 'i386pe', '--entry', '_DllMain@12', '--shared', '--no-insert-timestamp',
         '-s', '-o', 'ddraw.dll', *objects, 'ddraw.def', 'wined3d.lib', 'ntdll.lib', '-L'+str(args.libs),
         '-ldxguid', '-luuid', '-lgdi32', '-luser32', '-ladvapi32', '-lkernel32', '-lmsvcrt')
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.scene:
+        # Both modules must resolve the very same address, including via ordinal 4.
+        (work/'forward.def').write_text('LIBRARY d3dim700.dll\nEXPORTS\n'
+                                        '  Direct3DCreateDevice=ddraw.Direct3DCreateDevice @4\n')
+        (work/'empty.c').write_text('int __stdcall DllMain(void *a, unsigned b, void *c) {return 1;}')
+        run('clang', target, '-c', 'empty.c')
+        run('ld.lld', '-flavor', 'link', '/dll', '/machine:x86', '/timestamp:0',
+            '/entry:DllMain@12', '/out:d3dim700.dll', 'empty.o', '/def:forward.def')
+        data = (work/'d3dim700.dll').read_bytes()
+        # NDK lld may prepend x86 C decoration to the forwarder's module name.
+        target_name = b'ddraw.Direct3DCreateDevice\0'
+        if data.count(target_name) != 1:
+            raise ValueError('Missing d3dim700 forwarder')
+        data = data.replace(b'_' + target_name, target_name + b'\0')
+        print('d3dim700.dll', len(data), hashlib.sha256(data).hexdigest())
+        (args.out/'d3dim700.dll').write_bytes(data)
     artifacts = ('ddraw.dll',) if args.renderer_only else ('classic.bin', 'ddraw.dll')
     for name in artifacts:
         data = (work/name).read_bytes()

@@ -1,7 +1,7 @@
 /* Shared GLES3 pipeline for offline replay and the isolated Gladio probe. */
 enum { W = 1080, H = 600 };
 static struct batch batch;
-static GLint alpha_test, repeat_tile;
+static GLint alpha_test, repeat_tile, half_canvas;
 
 static GLuint shader(GLenum type, const char *source)
 {
@@ -25,7 +25,8 @@ static void pipeline(void)
     GLuint vs = shader(GL_VERTEX_SHADER,
         "#version 300 es\nlayout(location=0) in vec4 pos; layout(location=1) in vec3 uv;"
         "layout(location=2) in vec4 argb; out vec3 st; out vec4 tint;"
-        "uniform float ySign; void main(){ vec2 xy=(pos.xy+0.5)/vec2(540.,300.)-1.;"
+        "uniform float ySign; uniform vec2 halfCanvas;"
+        "void main(){ vec2 xy=(pos.xy+0.5)/halfCanvas-1.;"
         "gl_Position=vec4(xy.x,ySign*xy.y,2.*pos.z-1.,1.)/pos.w; st=uv; tint=argb.bgra; }");
     glAttachShader(p, vs);
     glDeleteShader(vs);
@@ -44,6 +45,8 @@ static void pipeline(void)
     glUseProgram(p);
     glUniform1i(glGetUniformLocation(p, "pages"), 0);
     glUniform1f(glGetUniformLocation(p, "ySign"), -1.f);
+    half_canvas = glGetUniformLocation(p, "halfCanvas");
+    CHECK(half_canvas >= 0);
     alpha_test = glGetUniformLocation(p, "ref");
     repeat_tile = glGetUniformLocation(p, "tile");
     GLuint buf;
@@ -54,7 +57,10 @@ static void pipeline(void)
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(struct gpu_vertex,u));
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (void *)offsetof(struct gpu_vertex,argb));
     for (int i = 0; i < 3; ++i) glEnableVertexAttribArray(i);
+#ifndef PVZ_SCENE
+    glUniform2f(half_canvas, W * .5f, H * .5f);
     glViewport(0, 0, W, H);
+#endif
     glClearColor(0, 0, 0, 1);
     glDisable(GL_DITHER);
     CHECK(glGetError() == GL_NO_ERROR);

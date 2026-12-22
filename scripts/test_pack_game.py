@@ -614,14 +614,27 @@ class PackGameTest(unittest.TestCase):
         exe.write_bytes(exe.read_bytes() + b"".join(canvas_bytes(880, 600)))
         detected = validate().metadata["runtime"]
         self.assertEqual(detected["screenSize"], "880x600")
-        self.assertEqual(detected["tuning"], packer.pack_classic.RENDERER)
+        self.assertEqual(detected["tuning"], packer.pack_classic.GLES)
         self.config.update(screenSize="800x600", box64="cmp", presentFlipInvert=False)
         self.write_config()
         other = validate().metadata["runtime"]
         self.assertEqual(other["screenSize"], "800x600")
-        self.assertEqual(other["tuning"], packer.pack_classic.RENDERER)
+        self.assertEqual(other["tuning"], packer.pack_classic.GLES)
         self.assertEqual(other["box64"], "cmp")
         self.assertFalse(other["presentFlipInvert"])
+        client = game / "GDI42.dll"
+        client.write_bytes(b"d3dim700.dll\0Direct3DCreateDevice")
+        self.assertNotIn("legacyD3D7", validate().metadata["runtime"])
+        client.write_bytes(client.read_bytes() + b"\0DirectDrawCreateEx")
+        legacy = validate()
+        self.assertNotIn(("D", "Game", "ddraw.dll"), legacy.files)
+        self.assertNotIn(("D", "Game", "d3dim700.dll"), legacy.files)
+        staged = self.temp / "legacy"
+        pair = packer.stage_pack(legacy, staged)["runtime"]["legacyD3D7"]
+        for name, expected in (("ddraw.dll", packer.pack_classic.GLES_DLL),
+                               ("d3dim700.dll", packer.pack_classic.D3DIM700_DLL)):
+            self.assertEqual(pair[name]["sha256"], expected)
+            self.assertEqual(packer.file_sha256(staged / "assets/packaged/blobs" / expected), expected)
         custom = game / "D3DIM700.dll"
         custom.write_bytes(b"custom")
         self.assertNotIn("tuning", validate().metadata["runtime"])
@@ -633,6 +646,7 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(manual["packId"], "existing-id")
         self.assertEqual(manual["runtime"]["tuning"], "pvz-classic")
         self.assertNotIn("box64", manual["runtime"])
+        self.assertNotIn("legacyD3D7", manual["runtime"])
         exe.write_bytes(exe.read_bytes() + b"changed")
         with self.assertRaisesRegex(packer.PackError, "EXE changed"):
             packer.stage_pack(pack, self.temp / "changed")

@@ -387,6 +387,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (!isGenerateWineprefix()) {
                     logTime("step: setupWineSystemFiles");
                     setupWineSystemFiles();
+                    if (packagedSession) com.pvzhe.hybrid.Provisioner.syncD3D7(this, container, rootFS,
+                            getIntent().getBooleanExtra("legacy_d3d7", false));
                     logTime("step: extractGraphicsDriverFiles");
                     extractGraphicsDriverFiles();
                     logTime("step: changeWineAudioDriver");

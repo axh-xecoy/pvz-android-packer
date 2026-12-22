@@ -10,6 +10,8 @@ import android.util.JsonToken;
 import android.util.Log;
 
 import com.winlator.xenvironment.RootFS;
+import com.winlator.container.Container;
+import com.winlator.core.FileUtils;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -53,8 +55,9 @@ final class PackagedPayload {
     final boolean presentFlipInvert;
     final boolean autoPresentFlip;
     final boolean classicTuning;
-    final boolean optimizedClassic, glesScene, cmpBox64;
+    final boolean optimizedClassic, glesScene, cmpBox64, legacyD3D7;
     private final Entry cmpBinary;
+    private final Entry[] legacyModules;
     final String controlsJson;
     private final String manifestSha256;
     private final List<Entry> files;
@@ -108,6 +111,16 @@ final class PackagedPayload {
                 (!cmpBox64 || "cmp".equals(box64) || "scan".equals(box64)), "非法 Box64 运行库配置");
         cmpBinary = cmpBox64 ? new Entry("box64", fingerprint(runtime.getJSONObject("box64Binary"))) : null;
         glesScene = "pvz-classic-gles".equals(tuning);
+        legacyD3D7 = runtime.has("legacyD3D7");
+        require(!legacyD3D7 || glesScene, "旧版 D3D7 入口需要 GLES 渲染器");
+        legacyModules = legacyD3D7 ? new Entry[2] : null;
+        if (legacyD3D7) {
+            JSONObject modules = runtime.getJSONObject("legacyD3D7");
+            for (int i = 0; i < D3D7_NAMES.length; i++) {
+                String name = D3D7_NAMES[i];
+                legacyModules[i] = new Entry(name, fingerprint(modules.getJSONObject(name)));
+            }
+        }
         optimizedClassic = glesScene || "pvz-classic-optimized".equals(tuning) || "pvz-classic-renderer".equals(tuning);
         classicTuning = optimizedClassic || "pvz-classic".equals(tuning);
         require(classicTuning || "default".equals(tuning), "非法 runtime.tuning");
@@ -338,14 +351,14 @@ final class PackagedPayload {
                 "启动文件不存在: " + exe);
         File windows = paths.directory(c, "windows", false);
         try (InputStream launcher = context.getAssets().open(ASSET_DIR + "/pack-launch.exe")) {
-            writeLauncherFile(paths.child(windows, "pack-launch.exe"), launcher);
+            writeRuntimeFile(paths.child(windows, "pack-launch.exe"), launcher);
         }
         File configFile = paths.child(windows, "pack-launch.dat");
         require(type(configFile) == 0 || type(configFile) == OsConstants.S_IFREG, "启动配置路径无效");
         byte[] launchConfig = update.launchData(exeDos(), cwdDos(), registry, configFile);
         require(exeDos().length() < 4096 && cwdDos().length() < 4096, "Windows 启动路径过长");
         try (InputStream config = new java.io.ByteArrayInputStream(launchConfig)) {
-            writeLauncherFile(configFile, config);
+            writeRuntimeFile(configFile, config);
         }
 
         JSONObject next = new JSONObject();
@@ -478,9 +491,51 @@ final class PackagedPayload {
         }
     }
 
-    private static void writeLauncherFile(File target, InputStream input) throws IOException {
+    private static final String[] D3D7_NAMES = {"ddraw.dll", "d3dim700.dll"};
+
+    // Older font modules load absolute system DLL paths. Run after Winlator's DX
+    // setup, using verified APK bytes and only replacing Wine or our own copies.
+    static void syncD3D7(Context context, Container container, RootFS root, boolean enable) throws IOException {
+        String previous = container.getExtra("pvzD3D7");
+        if (!enable && previous.isEmpty()) return;
+        Entry[] pair = enable ? load(context).legacyModules : null;
+        require(!enable || pair != null, "缺少旧版 D3D7 组件");
+        String[] names = D3D7_NAMES;
+        File[] targets = new File[2], originals = new File[2];
+        File wine = new File(root.getRootDir(), root.getWinePath());
+        File system = new File(root.getRootDir(), RootFS.WINEPREFIX + "/drive_c/windows/syswow64");
+        String[] hashes = previous.split(",");
+        for (int i = 0; i < names.length; i++) {
+            File target = targets[i] = new File(system, names[i]);
+            File stock = originals[i] = new File(wine, "lib/wine/i386-windows/" + names[i]);
+            require(type(target) == OsConstants.S_IFREG && type(stock) == OsConstants.S_IFREG, "非法 Wine 组件路径");
+            if (enable && pair[i].expected.matchesFile(target)) continue;
+            if (FileUtils.contentEquals(stock, target)) continue;
+            if (hashes.length == 2 && hashes[i].matches("[0-9a-f]{64}") &&
+                    new Fingerprint(target.length(), hashes[i]).matchesFile(target)) continue;
+            Log.w(TAG, "保留自定义 Wine 组件，跳过旧版 D3D7 适配: " + names[i]);
+            return;
+        }
+        for (int i = 0; i < names.length; i++) {
+            if (enable) {
+                if (!pair[i].expected.matchesFile(targets[i]))
+                    install(context.getAssets(), pair[i], targets[i], null, true);
+            } else {
+                try (InputStream in = new FileInputStream(originals[i])) {
+                    writeRuntimeFile(targets[i], in);
+                }
+            }
+        }
+        String next = enable ? pair[0].expected.hex + "," + pair[1].expected.hex : "";
+        if (!previous.equals(next)) {
+            container.putExtra("pvzD3D7", next);
+            container.saveData();
+        }
+    }
+
+    private static void writeRuntimeFile(File target, InputStream input) throws IOException {
         int kind = type(target);
-        require(kind == 0 || kind == OsConstants.S_IFREG, "启动器文件不是普通文件: " + target);
+        require(kind == 0 || kind == OsConstants.S_IFREG, "运行库目标不是普通文件: " + target);
         File temp = File.createTempFile(".pack-launch-", ".tmp", target.getParentFile());
         try {
             try (FileOutputStream out = new FileOutputStream(temp)) {

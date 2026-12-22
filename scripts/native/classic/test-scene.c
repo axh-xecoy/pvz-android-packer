@@ -2,6 +2,8 @@
 #include <assert.h>
 #include "scene_channel.c"
 
+static uint32_t width, height;
+
 static uint64_t connect_slot(void)
 {
     char path[] = "test-scene-XXXXXX";
@@ -18,12 +20,12 @@ static uint64_t connect_slot(void)
 
 static void publish(int cold)
 {
-    struct tl_header h = {TL_MAGIC,W,H,2,6,1,1,0};
+    struct tl_header h = {TL_MAGIC,width,height,2,6,1,1,0};
     struct tl_state s = {
         .blend=1,.src=5,.dst=6,.op=1,.cull=1,.addr_u=3,.addr_v=3,.mag=1,.minify=1,
         .color_op=4,.color1=2,.color2=1,.alpha_op=4,.alpha1=2,.alpha2=1};
     struct tl_draw d = {4,0x1c4,3,1,1,1,0,0};
-    struct tl_vertex v[] = {{0,0,0,1,0,0,0,0}, {200,0,0,1,0,0,0,0}, {0,200,0,1,0,0,0,0}};
+    struct tl_vertex v[] = {{0,0,0,1,0,0,0,0}, {width,0,0,1,0,0,0,0}, {0,height,0,1,0,0,0,0}};
     unsigned char *out = slot->commands;
 #define PUT(x) do { memcpy(out,&x,sizeof(x)); out += sizeof(x); } while (0)
     PUT(h); PUT(s); PUT(d); PUT(d);
@@ -68,7 +70,11 @@ static void check_frame(int cold)
     GLubyte rgb[4];
     glReadPixels(10,10,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
     assert(abs(rgb[0]-64)<=1 && abs(rgb[1]-128)<=1 && abs(rgb[2]-64)<=1);
-    glReadPixels(500,500,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
+    glReadPixels(width-20,5,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
+    assert(abs(rgb[1]-128)<=1);
+    glReadPixels(5,height-20,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
+    assert(abs(rgb[1]-128)<=1);
+    glReadPixels(width/2+20,height/2+20,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
     assert(!rgb[0] && !rgb[1] && rgb[2]==255);
     GLint active, row;
     GLboolean mask[4];
@@ -90,7 +96,7 @@ int main(void)
     EGLConfig fmt;
     EGLint n;
     assert(eglChooseConfig(d,config,&fmt,1,&n) && n);
-    EGLint size[] = {EGL_WIDTH,W,EGL_HEIGHT,H,EGL_NONE}, ver[] = {EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
+    EGLint size[] = {EGL_WIDTH,1280,EGL_HEIGHT,768,EGL_NONE}, ver[] = {EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
     EGLSurface surface = eglCreatePbufferSurface(d,fmt,size);
     uint64_t first = connect_slot();
     uint64_t second = connect_slot();
@@ -99,12 +105,31 @@ int main(void)
     for (int pass=0; pass<2; ++pass) {
         EGLContext ctx = eglCreateContext(d,fmt,EGL_NO_CONTEXT,ver);
         assert(eglMakeCurrent(d,surface,surface,ctx));
-        glViewport(0,0,W,H);
+        width = 800; height = 600;
+        glViewport(0,0,width,height);
         publish(0);
         marker();
         assert(slot->status==REJECTED && slot->reset);
+        const int sizes[][2]={{800,600},{880,600},{1080,600},{1024,768},{1279,719},{800,600}};
+        for (unsigned i=0;i<sizeof(sizes)/sizeof(sizes[0]);++i) {
+            width = sizes[i][0]; height = sizes[i][1];
+            glViewport(0,0,width,height);
+            check_frame(i==0);
+            GLint viewport[4];
+            glGetIntegerv(GL_VIEWPORT,viewport);
+            assert(!viewport[0] && !viewport[1] && viewport[2]==(GLint)width && viewport[3]==(GLint)height);
+        }
+        glViewport(0,0,width-1,height);
+        publish(0);
+        marker();
+        assert(slot->status==REJECTED && slot->reset);
+        glViewport(0,0,width,height);
+        width=0;
+        publish(1);
+        marker();
+        assert(slot->status==REJECTED);
+        width=800;
         check_frame(1);
-        check_frame(0);
         publish(0);
         slot->length = LIVE_FRAME_BYTES+1;
         marker();
@@ -120,6 +145,6 @@ int main(void)
     assert(!slot && !scene_active);
     eglDestroySurface(d,surface);
     eglTerminate(d);
-    puts("OK: channel lifecycle, cancellation, stale marker, alpha, partial frame, GL state, two contexts");
+    puts("OK: dynamic canvases, viewport mismatch, invalid size, cancellation, alpha, GL state, two contexts");
     return 0;
 }

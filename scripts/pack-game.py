@@ -485,9 +485,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
                     runtime = {**runtime, "screenSize": profile.screen_size}
                 if exe[:-1] == cwd and not any(name_key(p.name) in ("ddraw.dll", "d3dim700.dll")
                                               for p in files[exe].parent.iterdir()):
-                    screen = runtime.get("screenSize", "1080x600")
-                    tuning = pack_classic.GLES if screen == "1080x600" else pack_classic.RENDERER
-                    runtime = {"tuning": tuning, "box64": "scan", "presentFlipInvert": "auto", **runtime}
+                    runtime = {"tuning": pack_classic.GLES, "box64": "scan", "presentFlipInvert": "auto", **runtime}
         if runtime.get("profile", PROFILE) != PROFILE:
             raise PackError(f"runtime.profile must be {PROFILE}")
         metadata["runtime"] = {"profile": PROFILE}
@@ -520,7 +518,15 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         if tuning in (pack_classic.RENDERER, pack_classic.GLES):
             if machine != 0x14c:
                 raise PackError(f"{tuning} requires a 32-bit x86 executable")
-            files[dll] = pack_classic.renderer_module(tuning)
+            client = next((p for k, p in files.items() if k[:-1] == exe[:-1] and name_key(k[-1]) == "gdi42.dll"), None)
+            if tuning == pack_classic.GLES and client and pack_classic.legacy_d3d7(client):
+                if any(name_key(p.name) == "d3dim700.dll" for p in files[exe].parent.iterdir()):
+                    raise PackError("Legacy D3D7 support conflicts with an existing d3dim700.dll")
+                # This client also loads absolute system paths. Two ddraw instances
+                # split the device state, so deploy this pair only via Wine setup.
+                metadata["runtime"]["legacyD3D7"] = pack_classic.legacy_modules()
+            else:
+                files[dll] = pack_classic.renderer_module(tuning)
         else:
             pack_classic.verify(file_sha256(files[exe]), pack_classic.ORIGINAL, 'game EXE')
             files[dll] = pack_classic.modules()[1]
@@ -588,6 +594,9 @@ def stage_pack(pack, generated):
             dest.rename(blob)
         manifest.append({"path": "/".join(parts), "sha256": sha256, "size": size})
     document = {**pack.metadata, "app": app, "files": manifest}
+    if "legacyD3D7" in document.get("runtime", {}):
+        if pack_classic.legacy_modules(blobs) != document["runtime"]["legacyD3D7"]:
+            raise PackError("Legacy D3D7 modules changed while staging")
     if box64_variant:
         image, notice = pack_runtime.cmp_runtime(app["id"], box64_variant)
         digest = hashlib.sha256(image).hexdigest()
@@ -620,6 +629,8 @@ def stage_pack(pack, generated):
 def verify_apk(apk, generated, document, runtime_hashes=None):
     pack_asset = "assets/packaged/pack.json"
     expected = {"assets/packaged/blobs/" + item["sha256"]: item for item in document["files"]}
+    for item in document.get("runtime", {}).get("legacyD3D7", {}).values():
+        expected["assets/packaged/blobs/" + item["sha256"]] = item
     for name, source in PACK_NOTICES.items():
         expected["assets/packaged/" + name] = {"sha256": file_sha256(source), "size": source.stat().st_size}
     if document.get("runtime", {}).get("box64") in pack_runtime.BOX64_VARIANTS:
@@ -911,6 +922,8 @@ def main(argv=None):
         if pack.detected_exe_sha256:
             print(f"Detected PvZ DirectDraw. Desktop={runtime.get('screenSize', '1080x600')} "
                   f"preset={runtime.get('tuning', 'default')} box64={runtime.get('box64', 'builtin')}")
+        if "legacyD3D7" in runtime:
+            print("Detected legacy D3D7 font renderer. Using the Wine SysWOW64 compatibility pair.")
         previous = None
         if args.variant == "release":
             pack_output.check_history(release_history(repo, app), app)

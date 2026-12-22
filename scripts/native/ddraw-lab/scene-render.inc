@@ -64,7 +64,6 @@ static void enter(struct saved *s)
     glColorMask(1,1,1,1);
     glBlendEquation(GL_FUNC_ADD);
     glClearColor(0,0,0,1);
-    glViewport(0,0,W,H);
 }
 
 static void leave(const struct saved *s)
@@ -109,6 +108,9 @@ static int submit(struct live_slot *p)
         glUseProgram(program);
     }
     glUniform1f(glGetUniformLocation(program, "ySign"), p->ref == 5 ? 1.f : -1.f);
+#ifdef PVZ_SCENE
+    glUniform2f(half_canvas, frame.h.width * .5f, frame.h.height * .5f);
+#endif
     glBindTexture(GL_TEXTURE_2D_ARRAY, array_tex);
     upload_live(p);
     draw(ARRAY);
@@ -139,7 +141,8 @@ static int render_scene(struct live_slot *p, FILE *in)
     if (glGetError() != GL_NO_ERROR) return -6;
     GLint viewport[4];
     glGetIntegerv(GL_VIEWPORT, viewport);
-    if (viewport[0] || viewport[1] || viewport[2] != W || viewport[3] != H ||
+    if (viewport[0] || viewport[1] || viewport[2] != (GLint)frame.h.width ||
+            viewport[3] != (GLint)frame.h.height ||
             glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return -4;
     struct saved saved;
     enter(&saved);
