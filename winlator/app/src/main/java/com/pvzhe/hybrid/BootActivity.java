@@ -34,6 +34,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private ProgressBar progressView;
+    private StartupProgress startupProgress;
     private boolean started;
     private boolean packaged;
 
@@ -48,16 +49,25 @@ public class BootActivity extends Activity implements Provisioner.Progress {
 
         packaged = GameProfile.isPackagedBuild(this);
         if (packaged) {
-            TextView title = findViewById(R.id.boot_title);
-            title.setText(getApplicationInfo().loadLabel(getPackageManager()));
-            TextView subtitle = findViewById(R.id.boot_subtitle);
-            try {
-                subtitle.setText(getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
-            } catch (PackageManager.NameNotFoundException ignored) {
-                subtitle.setVisibility(View.GONE);
-            }
+            View root = getWindow().getDecorView();
+            bindBrand(this, root);
+            startupProgress = new StartupProgress(root);
         }
         if (packaged || !requestStoragePermission()) start();
+    }
+
+    static void bindBrand(Activity activity, View screen) {
+        android.widget.ImageView icon = screen.findViewById(R.id.boot_icon);
+        icon.setImageDrawable(activity.getApplicationInfo().loadIcon(activity.getPackageManager()));
+        icon.setVisibility(View.VISIBLE);
+        TextView title = screen.findViewById(R.id.boot_title);
+        title.setText(activity.getApplicationInfo().loadLabel(activity.getPackageManager()));
+        TextView subtitle = screen.findViewById(R.id.boot_subtitle);
+        try {
+            subtitle.setText(activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName);
+        } catch (PackageManager.NameNotFoundException ignored) {
+            subtitle.setVisibility(View.GONE);
+        }
     }
 
     public static void onGameWindowReady(Activity activity) {
@@ -110,6 +120,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         launchState.apply();
 
         started = true;
+        if (packaged) startupProgress.prepare(0);
 
         final int attempt = prefs.getInt(KEY_ATTEMPT, 0);
 
@@ -145,8 +156,13 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     @Override
     public void onProgress(String message, int percent) {
         ui.post(() -> {
-            statusView.setText(message);
-            progressView.setProgress(percent);
+            if (packaged && percent >= 100) statusView.setText(R.string.packaged_game_loading);
+            else statusView.setText(message);
+            if (packaged) startupProgress.prepare(percent);
+            else {
+                progressView.setIndeterminate(percent >= 100);
+                if (percent < 100) progressView.setProgress(percent);
+            }
         });
     }
 
@@ -175,6 +191,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     }
 
     private void fail(Throwable t) {
+        if (packaged) startupProgress.hide();
         String message = t.getMessage();
         statusView.setText("启动失败：" + (message != null ? message : t.getClass().getSimpleName())
                 + "\n点击重试");

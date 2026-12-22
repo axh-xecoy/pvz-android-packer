@@ -115,6 +115,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private XEnvironment environment;
     private boolean packagedSession;
     private boolean waitingForWindow;
+    private com.pvzhe.hybrid.GameStartup startup;
     private boolean resumed;
     private volatile boolean closing;
     private PreloaderDialog preloaderDialog;
@@ -124,27 +125,38 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private void scheduleStartupTimeout() {
         startupHandler.removeCallbacks(startupTimeout);
-        if (packagedSession && resumed && waitingForWindow && !closing && startupPrompt == null) {
+        if (packagedSession && resumed && startup != null && !closing && startupPrompt == null) {
             startupHandler.postDelayed(startupTimeout, 60000L);
         }
     }
 
     private void showStartupTimeout() {
-        if (!resumed || closing || isFinishing() || !waitingForWindow) return;
-        logTime("no application window after 60s");
+        if (!resumed || closing || isFinishing() || startup == null) return;
+        logTime("no visible game frame after 60s");
         startupPrompt = new android.app.AlertDialog.Builder(this)
-                .setMessage("暂时还没有收到游戏画面。可以继续等待，或结束本次启动后重试。")
+                .setMessage("暂时还没有收到游戏画面。可以继续等待，或退出后重试。")
                 .setCancelable(false)
                 .setPositiveButton("继续等待", (dialog, which) -> {
                     startupPrompt = null;
                     scheduleStartupTimeout();
                 })
-                .setNegativeButton("返回启动页", (dialog, which) -> {
-                    if (waitingForWindow) exit();
+                .setNegativeButton("退出游戏", (dialog, which) -> {
+                    if (startup != null) exit();
                 }).show();
     }
 
+    private void onGameFrameReady() {
+        if (closing || startup == null) return;
+        logTime("show game surface");
+        com.pvzhe.hybrid.BootActivity.onGameWindowReady(this);
+        closeStartupUi();
+    }
+
     private void closeStartupUi() {
+        if (startup != null) {
+            startup.close();
+            startup = null;
+        }
         waitingForWindow = false;
         startupHandler.removeCallbacks(startupTimeout);
         if (startupPrompt != null) {
@@ -214,7 +226,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         AppUtils.keepScreenOn(this);
         setContentView(R.layout.xserver_display_activity);
         packagedSession = getIntent().hasExtra("packaged_exe_dos");
-        ForegroundService.startSession(this, packagedSession);
+        if (!packagedSession) ForegroundService.startSession(this, false);
         preloaderDialog = new PreloaderDialog(this);
         preferences = PreferenceManager.getDefaultSharedPreferences(this);
         boolean useAndroidClipboardOnWine = preferences.getBoolean("use_android_clipboard_on_wine", false);
@@ -312,7 +324,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         waitingForWindow = true;
-        preloaderDialog.show(R.string.starting_up);
+        if (!packagedSession) preloaderDialog.show(R.string.starting_up);
 
         inputControlsManager = new InputControlsManager(this);
         xServer = new XServer(this, screenInfo);
@@ -337,8 +349,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     xServerView.getRenderer().setCursorVisible(true);
                     runOnUiThread(() -> {
                         if (closing) return;
-                        if (packagedSession) com.pvzhe.hybrid.BootActivity.onGameWindowReady(XServerDisplayActivity.this);
-                        closeStartupUi();
+                        waitingForWindow = false;
+                        if (startup != null) startup.windowMapped();
+                        else closeStartupUi();
                         pauseGuestIfBackground();
                     });
                 }
@@ -382,6 +395,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 logTime("step: setupXEnvironment");
                 setupXEnvironment();
                 logTime("step: setupXEnvironment done");
+                if (packagedSession) com.pvzhe.hybrid.GameSession.logLastExit(getApplicationContext());
             }
             catch (Throwable t) {
                 android.util.Log.e("PVZHE", "startup failed", t);
@@ -427,25 +441,36 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public void onResume() {
         super.onResume();
         resumed = true;
+        if (packagedSession) com.pvzhe.hybrid.GameSession.clearBackground(this);
+        if (startup != null) startup.resume();
         scheduleStartupTimeout();
         if (environment != null) {
             xServerView.onResume();
             xServerView.requestRender();
             environment.onResume();
         }
-        ForegroundService.onResumeSession(this);
+        if (!packagedSession) ForegroundService.onResumeSession(this);
     }
 
     @Override
     public void onPause() {
         if (gameControls != null) gameControls.releaseAll();
-        ForegroundService.onPauseSession(this);
+        if (!packagedSession) ForegroundService.onPauseSession(this);
         resumed = false;
+        if (startup != null) startup.pause();
         startupHandler.removeCallbacks(startupTimeout);
         super.onPause();
         if (environment != null && !isInPictureInPictureMode()) {
             if (!packagedSession || (!waitingForWindow && !closing)) environment.onPause();
             xServerView.onPause();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (packagedSession && !closing && !isFinishing() && !isChangingConfigurations()) {
+            com.pvzhe.hybrid.GameSession.markBackground(this, ForegroundService.isPromoted());
         }
     }
 
@@ -459,11 +484,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
-        ForegroundService.setPipMode(isInPictureInPictureMode);
+        if (!packagedSession) ForegroundService.setPipMode(isInPictureInPictureMode);
     }
 
     @Override
     protected void onDestroy() {
+        if (packagedSession && isFinishing()) com.pvzhe.hybrid.GameSession.clearBackground(this);
         if (gameControls != null) gameControls.destroy();
         closing = true;
         closeStartupUi();
@@ -471,7 +497,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         closeScene();
-        ForegroundService.stopSession(this);
+        if (!packagedSession) ForegroundService.stopSession(this);
         super.onDestroy();
     }
 
@@ -707,7 +733,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             envVars.put("ANDROID_ASERVER_USE_SHM", ALSAClient.USE_SHARED_MEMORY ? "true" : "false");
 
             ALSAClient.Options options = ALSAClient.Options.fromKeyValueSet(audioDriverConfig);
-            environment.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), options));
+            environment.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), options, packagedSession));
         }
         else if (audioDriver.equals(AudioDrivers.PULSEAUDIO)) {
             PulseAudioComponent pulseAudioComponent = new PulseAudioComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.PULSE_SERVER_PATH));
@@ -870,6 +896,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
+        if (packagedSession) {
+            startup = new com.pvzhe.hybrid.GameStartup(this, rootView, xServerView, this::onGameFrameReady);
+        }
         AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
     }
 

@@ -55,6 +55,13 @@ public class Provisioner {
         ensureRootFS(context, progress);
         if (!com.winlator.BuildConfig.EXPERIMENTAL_RUNTIME) patchBox64Interp(context, progress);
         PackagedPayload payload = profile.packagedPayload;
+        if (payload != null) {
+            try {
+                WineAudioClock.install(RootFS.find(context).getRootDir());
+            } catch (IOException e) {
+                Log.w("PVZHE", "Keeping the original Wine audio driver", e);
+            }
+        }
         File gameDir = payload == null ? ensureGameFiles(context, profile, progress)
                 : payload.preparePrivateRoot(context);
         result.gameDir = gameDir;
@@ -81,7 +88,7 @@ public class Provisioner {
         RootFS rootFS = RootFS.find(context);
         if (rootFS.isValid() && rootFS.getVersion() >= RootFSInstaller.LATEST_VERSION) return;
 
-        progress.onProgress("正在准备运行环境（首次约 30 秒）", 2);
+        progress.onProgress("正在准备运行环境", 2);
 
         final File rootDir = rootFS.getRootDir();
         if (rootDir.isDirectory()) {

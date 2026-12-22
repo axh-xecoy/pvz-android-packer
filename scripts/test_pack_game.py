@@ -606,7 +606,7 @@ class PackGameTest(unittest.TestCase):
 
     def test_five_independent_controls(self):
         keys = ("fps", "wasd", "wasdSwitch", "input", "keyboard")
-        self.assertEqual(packer.DEFAULT_CONTROLS, dict.fromkeys(keys, True))
+        self.assertEqual(packer.DEFAULT_CONTROLS, {**dict.fromkeys(keys, True), "wasd": False})
         for mask in range(32):
             flags = {key: bool(mask & (1 << i)) for i, key in enumerate(keys)}
             with self.subTest(flags=flags):

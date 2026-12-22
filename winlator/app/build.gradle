@@ -155,6 +155,7 @@ if (gamePackDir != null) {
         androidComponents.beforeVariants(androidComponents.selector().withBuildType(unselected)) { it.enable = false }
     }
     def packSources = android.sourceSets.getByName(gamePackVariant)
+    packSources.manifest.srcFile('src/packaged/AndroidManifest.xml')
     packSources.assets.srcDir(assets)
     packSources.res.srcDir(res)
     androidComponents {

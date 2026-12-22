@@ -10,18 +10,30 @@ import com.winlator.xenvironment.EnvironmentComponent;
 public class ALSAServerComponent extends EnvironmentComponent {
     private XConnectorEpoll connector;
     private final UnixSocketConfig socketConfig;
-    private final ALSAClient.Options options;
+    private final ALSAClientConnectionHandler connections;
+    private final boolean pauseWithGame;
 
-    public ALSAServerComponent(UnixSocketConfig socketConfig, ALSAClient.Options options) {
+    public ALSAServerComponent(UnixSocketConfig socketConfig, ALSAClient.Options options, boolean pauseWithGame) {
         this.socketConfig = socketConfig;
-        this.options = options;
+        this.pauseWithGame = pauseWithGame;
+        connections = new ALSAClientConnectionHandler(options);
+    }
+
+    @Override
+    public void onPause() {
+        if (pauseWithGame) connections.setSuspended(true);
+    }
+
+    @Override
+    public void onResume() {
+        if (pauseWithGame) connections.setSuspended(false);
     }
 
     @Override
     public void start() {
         if (connector != null) return;
         ALSAClient.assignFramesPerBuffer(environment.getContext());
-        connector = new XConnectorEpoll(socketConfig, new ALSAClientConnectionHandler(options), new ALSARequestHandler());
+        connector = new XConnectorEpoll(socketConfig, connections, new ALSARequestHandler());
         connector.setMultithreadedClients(true);
         connector.start();
     }

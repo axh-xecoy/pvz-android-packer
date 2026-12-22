@@ -66,7 +66,7 @@ static void XInputStream_destroy(XInputStream* inputStream) {
 
 static int XInputStream_read(XInputStream* inputStream) {
     int remaining = inputStream->buffer.limit - inputStream->buffer.position;
-    int bytesRead = read(inputStream->fd, inputStream->buffer.data + inputStream->buffer.position, remaining);
+    int bytesRead = TEMP_FAILURE_RETRY(read(inputStream->fd, inputStream->buffer.data + inputStream->buffer.position, remaining));
     if (bytesRead > 0) {
         inputStream->buffer.position += bytesRead;
         return bytesRead;

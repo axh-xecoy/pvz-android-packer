@@ -123,6 +123,10 @@ public class ForegroundService extends Service {
     }
 
     // ── Service validation logic ──────────────────────────────────────────────
+    public static boolean isPromoted() {
+        return serviceRunning.get();
+    }
+
     public static boolean isSessionActive() {
         return sessionActive.get();
     }
@@ -337,6 +341,7 @@ public class ForegroundService extends Service {
         super.onTaskRemoved(rootIntent);
         Log.i(TAG, "Task removed by user. Tearing down session and exiting process.");
 
+        if (packagedGame) com.pvzhe.hybrid.GameSession.clearBackground(this);
         sessionActive.set(false);
         isSessionInBackground = false;
 

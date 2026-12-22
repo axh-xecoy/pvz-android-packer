@@ -26,6 +26,8 @@ public class ALSAClient {
     }
     private DataType dataType = DataType.U8;
     private AudioTrack audioTrack = null;
+    private boolean suspended;
+    private boolean resumeOnWrite;
     private byte channels = 2;
     private int sampleRate = 0;
     private int position;
@@ -68,7 +70,8 @@ public class ALSAClient {
         this.options = options;
     }
 
-    public void release() {
+    public synchronized void release() {
+        resumeOnWrite = false;
         if (sharedBuffer != null) {
             SysVSharedMemory.unmapSHMSegment(sharedBuffer, sharedBuffer.capacity());
             sharedBuffer = null;
@@ -101,7 +104,7 @@ public class ALSAClient {
         return channels <= 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
     }
 
-    public void prepare() {
+    public synchronized void prepare() {
         position = 0;
         previousUnderrunCount = 0;
         frameBytes = (byte)(channels * dataType.byteCount);
@@ -123,27 +126,45 @@ public class ALSAClient {
 
         bufferCapacity = audioTrack.getBufferCapacityInFrames();
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
-        audioTrack.play();
+        start();
     }
 
-    public void start() {
-        if (audioTrack != null && audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+    public synchronized void start() {
+        if (audioTrack == null) return;
+        if (suspended) {
+            resumeOnWrite = true;
+        }
+        else if (audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+            if (resumeOnWrite) audioTrack.flush();
+            resumeOnWrite = false;
             audioTrack.play();
         }
     }
 
-    public void stop() {
+    synchronized void setSuspended(boolean value) {
+        if (suspended == value) return;
+        suspended = value;
+        if (value && audioTrack != null && audioTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+            resumeOnWrite = true;
+            audioTrack.pause();
+            audioTrack.flush();
+        }
+    }
+
+    public synchronized void stop() {
+        resumeOnWrite = false;
         if (audioTrack != null) {
             audioTrack.stop();
             audioTrack.flush();
         }
     }
 
-    public void pause() {
+    public synchronized void pause() {
+        resumeOnWrite = false;
         if (audioTrack != null) audioTrack.pause();
     }
 
-    public void drain() {
+    public synchronized void drain() {
         if (audioTrack != null) audioTrack.flush();
     }
 
@@ -159,17 +180,34 @@ public class ALSAClient {
             int bytesWritten;
             data.position(0);
 
-            do {
+            // A pause can interrupt WRITE_BLOCKING. Never hold the lifecycle
+            // lock across it or play the tail of an old buffer after resume.
+            synchronized (this) {
+                if (suspended) {
+                    position += data.limit();
+                    return;
+                }
+                if (resumeOnWrite) start();
+            }
+            while (data.hasRemaining()) {
                 try {
                     bytesWritten = audioTrack.write(data, data.remaining(), AudioTrack.WRITE_BLOCKING);
-                    if (bytesWritten <= 0) break;
-                    increaseBufferSizeIfUnderrunOccurs();
+                    if (bytesWritten > 0) increaseBufferSizeIfUnderrunOccurs();
                 }
-                catch (Exception e) {
-                    break;
+                catch (IllegalStateException e) {
+                    bytesWritten = AudioTrack.ERROR_INVALID_OPERATION;
                 }
+                if (!data.hasRemaining()) break;
+                synchronized (this) {
+                    // Count discarded frames too. The ALSA producer already
+                    // handed off this entire buffer before the pause.
+                    if (suspended || resumeOnWrite) {
+                        data.position(data.limit());
+                        break;
+                    }
+                }
+                if (bytesWritten <= 0) break;
             }
-            while (data.position() != data.limit());
 
             position += data.position();
             data.rewind();

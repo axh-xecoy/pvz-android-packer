@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
 import java.util.concurrent.Executors;
-import java.util.regex.Pattern;
+import java.util.Locale;
 
 public abstract class ProcessHelper {
     public enum PState {RUNNING, SLEEPING, WAITING, ZOMBIE, STOPPED, DEAD, OTHER}
@@ -34,6 +34,7 @@ public abstract class ProcessHelper {
         public String shortName = "";
         public PState state = PState.OTHER;
         public int parentPID = 0;
+        public long startTicks;
         public boolean guestProcess = false;
 
         @NonNull
@@ -290,66 +291,42 @@ public abstract class ProcessHelper {
 
     public static List<PStat> getChildProcesses() {
         File procFile = new File("/proc");
-        String[] pids = procFile.list((file, name) -> (new File(file, name)).isDirectory() && name.matches("[0-9]+"));
+        String[] pids = procFile.list();
         if (pids == null) return Collections.emptyList();
         ArrayList<PStat> result = new ArrayList<>();
-        int parentPID = Os.getpid();
-
+        int self = Os.getpid();
         int uid = Os.getuid();
-        for (String pid : pids) {
-            try (Scanner scanner = new Scanner(new FileInputStream("/proc/"+pid+"/stat"))) {
+        for (String entry : pids) {
+            if (entry.isEmpty() || !Character.isDigit(entry.charAt(0))) continue;
+            try {
+                int pid = Integer.parseInt(entry);
+                String path = "/proc/" + pid;
+                // Wine helpers reparent to init. Only inspect our own UID, including after PID wrap.
+                if (pid == self || Os.stat(path).st_uid != uid) continue;
                 PStat pstat = new PStat();
-                int index = 0;
-
-                while (scanner.hasNext() && index < 4) {
-                    switch (index++) {
-                        case 0:
-                            pstat.pid = scanner.nextInt();
-                            break;
-                        case 1:
-                            Pattern oldDelimiter = scanner.delimiter();
-                            scanner.useDelimiter("\\)");
-                            pstat.shortName = scanner.hasNext() ? scanner.next().substring(2) : "";
-                            scanner.useDelimiter(oldDelimiter);
-                            if (scanner.hasNext()) scanner.next();
-                            break;
-                        case 2: {
-                            switch (scanner.next()) {
-                                case "R":
-                                    pstat.state = PState.RUNNING;
-                                    break;
-                                case "S":
-                                    pstat.state = PState.SLEEPING;
-                                    break;
-                                case "D":
-                                    pstat.state = PState.WAITING;
-                                    break;
-                                case "Z":
-                                    pstat.state = PState.ZOMBIE;
-                                    break;
-                                case "T":
-                                    pstat.state = PState.STOPPED;
-                                    break;
-                                case "X":
-                                    pstat.state = PState.DEAD;
-                                    break;
-                            }
-                            break;
-                        }
-                        case 3:
-                            pstat.parentPID = scanner.nextInt();
-                            break;
+                pstat.pid = pid;
+                try (BufferedReader reader = new BufferedReader(new FileReader(path + "/stat"))) {
+                    String stat = reader.readLine();
+                    // comm may contain spaces and parentheses. Field 3 is state, 22 is starttime.
+                    int end = stat.lastIndexOf(')');
+                    pstat.shortName = stat.substring(stat.indexOf('(') + 1, end);
+                    String[] fields = stat.substring(end + 2).split(" ", 21);
+                    switch (fields[0]) {
+                        case "R": pstat.state = PState.RUNNING; break;
+                        case "S": pstat.state = PState.SLEEPING; break;
+                        case "D": pstat.state = PState.WAITING; break;
+                        case "Z": pstat.state = PState.ZOMBIE; break;
+                        case "T": pstat.state = PState.STOPPED; break;
+                        case "X": pstat.state = PState.DEAD; break;
                     }
+                    pstat.parentPID = Integer.parseInt(fields[1]);
+                    pstat.startTicks = Long.parseLong(fields[19]);
                 }
-
-                // Wine helpers reparent to init and PIDs wrap. Restrict signals
-                // to this app's UID even when the game has a lower PID.
-                if (pstat.pid != parentPID && Os.stat("/proc/" + pid).st_uid == uid) {
-                    pstat.name = getProcessName(pstat.pid);
-                    if (pstat.name.isEmpty()) pstat.name = pstat.shortName;
-                    pstat.guestProcess = pstat.name.contains("wine") || pstat.name.contains(".exe");
-                    result.add(pstat);
-                }
+                pstat.name = getProcessName(pid);
+                if (pstat.name.isEmpty()) pstat.name = pstat.shortName;
+                String name = pstat.name.toLowerCase(Locale.ROOT);
+                pstat.guestProcess = name.contains("wine") || name.contains(".exe");
+                result.add(pstat);
             }
             catch (Exception ignored) {
                 // A disappearing process must not prevent resuming the others.

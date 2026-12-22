@@ -47,15 +47,23 @@ static jboolean XOutputStream_send(XOutputStream* outputStream) {
     outputStream->buffer.limit = outputStream->buffer.position;
     outputStream->buffer.position = 0;
 
-    int bytesSent;
+    int bytesSent = 0;
+    const int length = outputStream->buffer.limit;
     if (outputStream->ancillaryFd > 0) {
         bytesSent = send_fds(outputStream->fd, &outputStream->ancillaryFd, 1, outputStream->buffer.data, outputStream->buffer.limit);
         outputStream->ancillaryFd = 0;
+        if (bytesSent == 0) bytesSent = -1;
     }
-    else bytesSent = write(outputStream->fd, outputStream->buffer.data, outputStream->buffer.limit);
+    // A signal can also leave a partial write. Send any remaining bytes
+    // without duplicating the descriptor sent with the first byte.
+    if (bytesSent >= 0 && bytesSent < length) {
+        int remaining = length - bytesSent;
+        int sent = sock_write(outputStream->fd, (char*)outputStream->buffer.data + bytesSent, remaining);
+        bytesSent = sent == remaining ? length : -1;
+    }
 
     outputStream->buffer.limit = outputStream->buffer.capacity;
-    return bytesSent >= 0 ? JNI_TRUE : JNI_FALSE;
+    return bytesSent == length ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jlong JNICALL

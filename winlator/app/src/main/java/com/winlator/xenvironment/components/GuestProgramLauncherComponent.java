@@ -23,6 +23,7 @@ import com.winlator.xenvironment.RootFS;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.util.HashMap;
 import java.util.List;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
@@ -38,6 +39,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String box64Preset = Box64Preset.CONSERVATIVE;
     private Callback<Integer> terminationCallback;
     private static final Object lock = new Object();
+    private final HashMap<Integer, Long> suspended = new HashMap<>();
 
     @Override
     public void start() {
@@ -55,6 +57,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     @Override
     public void stop() {
         synchronized (lock) {
+            suspended.clear();
             if (pid != -1) {
                 generation++;
                 Process.killProcess(pid);
@@ -245,6 +248,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
                 for (int i = processes.size()-1; i >= 0; i--) {
                     ProcessHelper.PStat process = processes.get(i);
                     if (process.guestProcess && process.state != ProcessHelper.PState.STOPPED) {
+                        suspended.put(process.pid, process.startTicks);
                         ProcessHelper.suspendProcess(process.pid);
                     }
                 }
@@ -259,7 +263,11 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
                 List<ProcessHelper.PStat> processes = ProcessHelper.getChildProcesses();
                 for (int i = 0; i < processes.size(); i++) {
                     ProcessHelper.PStat process = processes.get(i);
-                    if (process.guestProcess && process.state == ProcessHelper.PState.STOPPED) {
+                    // A pending SIGSTOP can still show R/S/D during a fast return or OEM thaw.
+                    // SIGCONT cancels it. Match the birth time so a reused PID isn't resumed.
+                    Long ticks = suspended.remove(process.pid);
+                    if (process.guestProcess && (ticks != null ? ticks == process.startTicks
+                            : process.state == ProcessHelper.PState.STOPPED)) {
                         ProcessHelper.resumeProcess(process.pid);
                     }
                 }

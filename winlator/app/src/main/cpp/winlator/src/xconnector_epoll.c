@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <errno.h>
 #include <jni.h>
 #include <sys/epoll.h>
 #include <sys/poll.h>
@@ -103,14 +104,14 @@ static int waitForSocketRead(jint clientFd, jint shutdownFd) {
     pfds[1].fd = shutdownFd;
     pfds[1].events = POLLIN;
 
-    int res = poll(pfds, 2, -1);
+    int res = TEMP_FAILURE_RETRY(poll(pfds, 2, -1));
     if (res < 0 || (pfds[1].revents & POLLIN)) return -1;
     return (pfds[0].revents & POLLIN) ? 1 : 0;
 }
 
 static void requestShutdown(int fd) {
     const uint64_t shutdownValue = 1;
-    write(fd, &shutdownValue, sizeof(uint64_t));
+    TEMP_FAILURE_RETRY(write(fd, &shutdownValue, sizeof(uint64_t)));
 }
 
 static void XConnectorEpoll_destroy(JNIEnv* env, XConnectorEpoll* connector) {
@@ -228,10 +229,21 @@ static void* epollThread(void* param) {
 
     while (connector->running) {
         int numFds = epoll_wait(connector->epollFd, events, MAX_EVENTS, -1);
-        if (numFds < 0) break;
+        if (numFds < 0) {
+            // A stop/resume can interrupt epoll_wait. Leaving this loop
+            // tears down every X11 client, including a still-running game.
+            if (errno == EINTR) {
+#ifndef NDEBUG
+                __android_log_print(ANDROID_LOG_DEBUG, "XConnector", "Interrupted wait, retrying fd=%d", connector->epollFd);
+#endif
+                continue;
+            }
+            __android_log_print(ANDROID_LOG_ERROR, "XConnector", "epoll_wait failed: %d", errno);
+            break;
+        }
         for (int i = 0; i < numFds; i++) {
             if (events[i].data.ptr == &connector->serverFd) {
-                int clientFd = accept(connector->serverFd, NULL, NULL);
+                int clientFd = TEMP_FAILURE_RETRY(accept(connector->serverFd, NULL, NULL));
                 if (clientFd >= 0) XConnectorEpoll_handleNewConnection(connector, clientFd);
             }
             else if (events[i].data.ptr != &connector->shutdownFd &&

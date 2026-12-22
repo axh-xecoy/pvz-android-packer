@@ -29,7 +29,7 @@ import pack_signing
 
 APP_ID = "com.winlator"
 PROFILE = "wined3d-gladio"
-DEFAULT_CONTROLS = {"fps": True, "wasd": True, "wasdSwitch": True, "input": True, "keyboard": True}
+DEFAULT_CONTROLS = {"fps": True, "wasd": False, "wasdSwitch": True, "input": True, "keyboard": True}
 PACK_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,95}")
 SEMVER = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"

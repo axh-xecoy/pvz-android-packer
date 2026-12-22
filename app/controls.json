@@ -1,6 +1,6 @@
 {
   "fps": true,
-  "wasd": true,
+  "wasd": false,
   "wasdSwitch": true,
   "input": true,
   "keyboard": true
