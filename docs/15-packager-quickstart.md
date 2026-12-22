@@ -99,7 +99,7 @@ python scripts/pack-game.py --variant release
 python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 ```
 
-本仓库经典杂交版 3.20.1 的配置编号为 `6040023`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040024` 或选择更大的可用编号。
+本仓库经典杂交版 3.20.1 的配置编号为 `6040024`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040025` 或选择更大的可用编号。
 
 ## 首次初始化与版本更新
 

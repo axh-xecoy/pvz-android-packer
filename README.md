@@ -20,7 +20,7 @@
 
 ```json
 {
-  "name": "植物大战僵尸经典杂交版",
+  "name": "植物大战僵尸杂交版",
   "shortName": "经典杂交版",
   "id": "com.example.pvz",
   "version": "1.0.0",
