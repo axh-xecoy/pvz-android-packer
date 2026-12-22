@@ -27,6 +27,7 @@ app/
 }
 ```
 
+- `name` 是安装时和游戏加载页使用的完整名称。可在同一层添加 `"shortName": "经典杂交版"`，单独指定桌面图标下的名称。省略时沿用 `name`，填写时必须是非空字符串。建议用 4～5 个汉字，在目标手机上检查桌面显示。
 - `id` 决定 Android 安装身份。默认项目自动使用内部标识 `default`，无需填写 `packId`。不同安装 ID 的容器和游戏目录分别位于各自的应用私有目录内。旧测试容器 `pvzhe-classic` 不迁移，切换后按首次安装初始化。
 - `version` 为显示版本，可用 `--version` 替代。通常自动生成 Android 版本编号，需要手动递增时设置 `versionCode`。
 - `exe` 是容器内的启动路径。游戏工作目录 `cwd` 默认为 EXE 所在目录。可用 `screenSize` 和 `presentFlipInvert` 单独指定分辨率和方向。
@@ -35,7 +36,7 @@ app/
 ### 游戏和初始化文件
 
 1. 在 `game/` 下直接放 `PlantsVsZombies.exe`、`main.pak`、`bass.dll`、`gdi42.dll` 和 `fonts/` 等运行文件。无需额外套一层 `PvZ/`。工具将目录挂到 `cwd`，省略时用 `exe` 的父目录。这个布局要求 EXE 在 D 盘的游戏目录内。
-2. 将 `a.txt` 放入 `app/overlay/aaa/` 会部署为 `C:\aaa\a.txt`。覆盖规则见下文。两个输入目录根部的空文件 `.gitkeep` 只在 Git 中保留目录结构，打包时会跳过。
+2. 将 `options.ini` 放入 `app/overlay/ProgramData/MyGame/`，首次启动时会写入 `C:\ProgramData\MyGame\options.ini`。覆盖规则见下文。两个输入目录根部的空文件 `.gitkeep` 只在 Git 中保留目录结构，打包时会跳过。
 3. [registry.json](../app/registry.json) 顶层直接写数组，格式为下文示例中 `registry` 的值。没有预设时写 `[]`。此布局不接受在 `pack.json` 里重复声明注册表项。
 4. 在 [controls.json](../app/controls.json) 定义控件。配置在打包时读取，改动后重新打包。
 
@@ -45,17 +46,19 @@ app/
 
 ```json
 {
-  "fps": true,
+  "fps": false,
   "wasd": false,
   "wasdSwitch": true,
   "input": true,
-  "keyboard": true
+  "keyboard": true,
+  "mouse": true
 }
 ```
 
-`fps` 控制左上角的帧率。右上角从上到下固定为以下三个独立按钮，关闭任一项后其余按钮会自动补位。
+`fps` 控制左上角的帧率。右上角从上到下依次显示以下四个按钮，关闭任一项后其余按钮会自动补位。
 
 - `keyboard` 显示「键盘」。点开屏幕虚拟键盘后，字母、数字、方向键、Esc、F1–F12 等按键直接发送给游戏。再次点击或按系统返回键可收起。
+- `mouse` 显示「鼠标」。点击后左下角出现左键、中键、右键。此时轻触或滑动画面只移动光标，点击面板上的按键才会按下对应鼠标键。拖动时先定位，再按住左键，用另一根手指滑动画面。再次点击「鼠标」或按返回键即可恢复普通触控。鼠标可与 WASD 同时显示，打开键盘或输入法会收起鼠标。
 - `input` 显示「输入法」。打开独立输入面板，使用手机输入法编辑中文等文字后发送到游戏。
 - `wasdSwitch` 显示「WASD」。点按切换右下角方向键，亮起表示面板可见。`wasd` 单独决定方向键启动时是否显示。
 
@@ -96,7 +99,7 @@ python scripts/pack-game.py --variant release
 python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 ```
 
-本仓库经典杂交版 3.20.1 的配置编号为 `6040022`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040023` 或选择更大的可用编号。
+本仓库经典杂交版 3.20.1 的配置编号为 `6040023`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040024` 或选择更大的可用编号。
 
 ## 首次初始化与版本更新
 
@@ -171,8 +174,8 @@ my-pack/
 
 | 输入文件 | 启动后的位置 |
 | --- | --- |
-| `overlay/a.txt` | `C:\a.txt` |
-| `overlay/aaa/a.txt` | `C:\aaa\a.txt` |
+| `overlay/game.ini` | `C:\game.ini` |
+| `overlay/Games/MyGame/settings.ini` | `C:\Games\MyGame\settings.ini` |
 | `overlay/Users/xuser/AppData/Roaming/MyGame/save.dat` | `C:\users\xuser\AppData\Roaming\MyGame\save.dat` |
 | `overlay/ProgramData/MyGame/options.ini` | `C:\ProgramData\MyGame\options.ini` |
 

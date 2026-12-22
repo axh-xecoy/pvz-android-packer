@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Modified by pvz-android-packer on 2026-12-22 to add the packager author credit. -->
 <resources>
     <string name="app_name">Winlator</string>
     <string name="run">Run</string>
@@ -359,5 +360,6 @@
     <string name="fgs_notification_content_else">Winlator is running in the background</string>
     <string name="save_mem_on_run_from_steam">Save memory on run from Steam</string>
     <string name="present_mode">Present Mode</string>
+    <string name="packaged_author_credit" translatable="false">打包器作者：七弦UwU</string>
     <string name="packaged_game_loading">游戏加载中……</string>
 </resources>

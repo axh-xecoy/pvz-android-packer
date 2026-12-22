@@ -1,7 +1,8 @@
 {
-  "fps": true,
+  "fps": false,
   "wasd": false,
   "wasdSwitch": true,
   "input": true,
-  "keyboard": true
+  "keyboard": true,
+  "mouse": true
 }

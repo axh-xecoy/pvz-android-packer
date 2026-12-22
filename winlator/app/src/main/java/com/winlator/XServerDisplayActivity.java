@@ -1,4 +1,5 @@
 package com.winlator;
+// Modified by pvz-android-packer on 2026-12-22 to route touch input and back navigation to the packaged controls.
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
@@ -503,7 +504,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onBackPressed() {
-        if (gameControls != null && gameControls.closeKeyboard()) return;
+        if (gameControls != null && gameControls.closePanel()) return;
         if (packagedSession) return;
         if (environment != null) {
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
@@ -877,7 +878,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsView.setVisibility(View.GONE);
         rootView.addView(inputControlsView);
 
-        gameControls = new com.pvzhe.hybrid.GameControls(this, rootView, xServer,
+        gameControls = new com.pvzhe.hybrid.GameControls(this, rootView, xServer, touchpadView,
                 getIntent().getStringExtra("controls_json"), this::showTextInputDialog);
 
         if (container != null && container.getHUDMode() != FrameRating.Mode.DISABLED.ordinal()) {

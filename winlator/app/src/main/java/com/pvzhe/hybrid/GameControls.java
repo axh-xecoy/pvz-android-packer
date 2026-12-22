@@ -13,6 +13,7 @@ import android.widget.TextView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.winlator.widget.TouchpadView;
 import com.winlator.xserver.XServer;
 
 import org.json.JSONException;
@@ -25,16 +26,20 @@ public final class GameControls {
     private final Activity activity;
     private final FrameLayout root;
     private final XServer server;
+    private final TouchpadView touchpad;
     private final RenderModeBadge fps = new RenderModeBadge();
     private WasdPad pad;
     private GameKeyboard keyboard;
-    private TextView keyboardButton, padButton;
+    private GameMouse mouse;
+    private TextView keyboardButton, mouseButton, padButton;
     private boolean padEnabled;
 
-    public GameControls(Activity activity, FrameLayout root, XServer server, String json, Runnable input) {
+    public GameControls(Activity activity, FrameLayout root, XServer server, TouchpadView touchpad,
+                        String json, Runnable input) {
         this.activity = activity;
         this.root = root;
         this.server = server;
+        this.touchpad = touchpad;
         JSONObject config;
         try {
             config = json == null ? new JSONObject() : new JSONObject(json);
@@ -51,9 +56,13 @@ public final class GameControls {
         if (config.optBoolean("keyboard")) {
             keyboardButton = button(column, "键盘", this::toggleKeyboard);
         }
+        if (config.optBoolean("mouse")) {
+            mouseButton = button(column, "鼠标", this::toggleMouse);
+            mouseButton.setContentDescription("显示鼠标按键");
+        }
         if (config.optBoolean("input", json == null)) {
             button(column, "输入法", () -> {
-                closeKeyboard();
+                closePanel();
                 input.run();
             });
         }
@@ -121,10 +130,21 @@ public final class GameControls {
     }
 
     public void onWindowInsets(WindowInsets insets) {
-        if (keyboard == null || insets == null) return;
+        if ((keyboard == null && mouse == null) || insets == null) return;
         Insets safe = WindowInsetsCompat.toWindowInsetsCompat(insets, root).getInsets(
                 WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.systemGestures()
                         | WindowInsetsCompat.Type.navigationBars());
+        if (mouse != null) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mouse.getLayoutParams();
+            int left = Math.max(dp(20), safe.left + dp(8));
+            int bottom = Math.max(dp(20), safe.bottom + dp(8));
+            if (lp.leftMargin != left || lp.bottomMargin != bottom) {
+                lp.leftMargin = left;
+                lp.bottomMargin = bottom;
+                mouse.setLayoutParams(lp);
+            }
+        }
+        if (keyboard == null) return;
         // Mirror the larger inset so that a cutout on either side never shifts the center.
         int side = dp(8) + Math.max(safe.left, safe.right);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) keyboard.getLayoutParams();
@@ -135,6 +155,7 @@ public final class GameControls {
 
     private void toggleKeyboard() {
         if (closeKeyboard()) return;
+        closeMouse();
         if (keyboard == null) {
             keyboard = new GameKeyboard(activity, server);
             FrameLayout.LayoutParams lp = placement(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 8);
@@ -157,7 +178,7 @@ public final class GameControls {
         style(keyboardButton, true);
     }
 
-    public boolean closeKeyboard() {
+    private boolean closeKeyboard() {
         if (keyboard == null || keyboard.getVisibility() != View.VISIBLE) return false;
         keyboard.releaseAll();
         keyboard.setVisibility(View.GONE);
@@ -166,9 +187,38 @@ public final class GameControls {
         return true;
     }
 
+    private void toggleMouse() {
+        if (closeMouse()) return;
+        closeKeyboard();
+        if (mouse == null) {
+            mouse = new GameMouse(activity, server);
+            root.addView(mouse, placement(Gravity.BOTTOM | Gravity.LEFT, 20));
+            onWindowInsets(root.getRootWindowInsets());
+        }
+        touchpad.setManualButtons(true);
+        mouse.setVisibility(View.VISIBLE);
+        style(mouseButton, true);
+        mouseButton.setContentDescription("隐藏鼠标按键");
+    }
+
+    private boolean closeMouse() {
+        if (mouse == null || mouse.getVisibility() != View.VISIBLE) return false;
+        mouse.releaseAll();
+        touchpad.setManualButtons(false);
+        mouse.setVisibility(View.GONE);
+        style(mouseButton, false);
+        mouseButton.setContentDescription("显示鼠标按键");
+        return true;
+    }
+
+    public boolean closePanel() {
+        return closeKeyboard() || closeMouse();
+    }
+
     public void releaseAll() {
         if (pad != null) pad.releaseAll();
         if (keyboard != null) keyboard.releaseAll();
+        if (mouse != null) mouse.releaseAll();
     }
 
     public void destroy() {

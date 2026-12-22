@@ -15,14 +15,17 @@ import com.winlator.xserver.XServer;
 /** One touch owns a key until release, cancellation or a panel/focus change. */
 @SuppressLint({"AppCompatCustomView", "ClickableViewAccessibility"})
 final class GameKey extends TextView {
-    private final XServer server;
-    private final XKeycode code;
+    private final Runnable pressAction, releaseAction;
     private boolean down;
 
     GameKey(Context context, XServer server, XKeycode code, String label, boolean pad) {
+        this(context, label, pad, () -> server.injectKeyPress(code), () -> server.injectKeyRelease(code));
+    }
+
+    GameKey(Context context, String label, boolean pad, Runnable press, Runnable release) {
         super(context);
-        this.server = server;
-        this.code = code;
+        pressAction = press;
+        releaseAction = release;
         setText(label);
         setGravity(Gravity.CENTER);
         setIncludeFontPadding(false);
@@ -50,7 +53,7 @@ final class GameKey extends TextView {
                 if (!down) {
                     down = true;
                     setPressed(true);
-                    server.injectKeyPress(code);
+                    pressAction.run();
                 }
                 break;
             case MotionEvent.ACTION_UP:
@@ -65,6 +68,6 @@ final class GameKey extends TextView {
         if (!down) return;
         down = false;
         setPressed(false);
-        server.injectKeyRelease(code);
+        releaseAction.run();
     }
 }

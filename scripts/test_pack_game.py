@@ -163,7 +163,9 @@ class PackGameTest(unittest.TestCase):
             self.assertEqual(payload, (self.root / item["path"]).read_bytes())
             self.assertEqual(item["size"], len(payload))
             self.assertEqual(item["sha256"], hashlib.sha256(payload).hexdigest())
-        label = ET.parse(first / "res" / "values" / "pack_branding.xml").getroot().find("string")
+        labels = ET.parse(first / "res" / "values" / "pack_branding.xml").getroot()
+        label = labels.find("string[@name='pack_app_name']")
+        self.assertEqual(labels.find("string[@name='pack_launcher_name']").text, label.text)
         self.assertEqual(label.text, '" @游戏 <& \\"test\\" \\\\ it\'s "')
         self.assertEqual((first / "res" / "drawable-nodpi" / "pack_app_icon.png").read_bytes(), png_bytes())
 
@@ -539,18 +541,23 @@ class PackGameTest(unittest.TestCase):
                          {"game", "overlay", "registry.json", "controls.json", "pack.json"})
         config = json.loads((project / "pack.json").read_text(encoding="utf-8"))
         self.assertEqual(set(config), {"id", "name", "version", "exe"})
+        config["shortName"] = "经典 & <短名>"
+        (project / "pack.json").write_text(json.dumps(config), encoding="utf-8")
         (source / "game/.gitkeep").touch()
         (source / "overlay/.gitkeep").touch()
         (source / "game/Game.exe").write_bytes(executable_bytes())
         (source / "game/fonts").mkdir()
         (source / "game/fonts/x.ttf").write_bytes(b"font")
         (source / "overlay/a.txt").write_bytes(b"root")
-        controls = {"fps": False, "wasd": True, "wasdSwitch": False, "input": False, "keyboard": True}
+        controls = {"fps": False, "wasd": True, "wasdSwitch": False, "input": False, "keyboard": True, "mouse": True}
         (source / "controls.json").write_text(json.dumps(controls), encoding="utf-8-sig")
         rows = [dict(key=r"HKCU\Software\Game", name="test", type="REG_DWORD", value=1)]
         (source / "registry.json").write_text(json.dumps(rows), encoding="utf-8")
         pack = packer.validate_pack(project, "game.test")
         doc = packer.stage_pack(pack, self.temp / "compact-staged")
+        labels = ET.parse(self.temp / "compact-staged/res/values/pack_branding.xml").getroot()
+        self.assertEqual(labels.find("string[@name='pack_app_name']").text, '"Compact"')
+        self.assertEqual(labels.find("string[@name='pack_launcher_name']").text, '"经典 & <短名>"')
         self.assertEqual(doc["controls"], controls)
         self.assertEqual(doc["layout"], "payload")
         self.assertEqual(doc["packId"], "default")
@@ -604,10 +611,10 @@ class PackGameTest(unittest.TestCase):
             with self.assertRaisesRegex(packer.PackError, "EXE changed"):
                 packer.stage_pack(pack, self.temp / "changed")
 
-    def test_five_independent_controls(self):
-        keys = ("fps", "wasd", "wasdSwitch", "input", "keyboard")
-        self.assertEqual(packer.DEFAULT_CONTROLS, {**dict.fromkeys(keys, True), "wasd": False})
-        for mask in range(32):
+    def test_independent_controls(self):
+        keys = ("fps", "wasd", "wasdSwitch", "input", "keyboard", "mouse")
+        self.assertEqual(packer.DEFAULT_CONTROLS, {**dict.fromkeys(keys, True), "wasd": False, "fps": False})
+        for mask in range(1 << len(keys)):
             flags = {key: bool(mask & (1 << i)) for i, key in enumerate(keys)}
             with self.subTest(flags=flags):
                 self.assertEqual(packer.controls_config(flags), flags)
@@ -634,6 +641,13 @@ class PackGameTest(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(packer.PackError, "controls.json"):
                 packer.validate_pack(self.root)
         (source / "controls.json").write_text("{}", encoding="utf-8")
+        for value in (None, False, 0, "  ", "bad\nlabel"):
+            self.config["shortName"] = value
+            self.write_config()
+            with self.subTest(value=value), self.assertRaisesRegex(packer.PackError, "shortName"):
+                packer.validate_pack(self.root)
+        del self.config["shortName"]
+        self.write_config()
         self.assertEqual(packer.validate_pack(self.root).metadata["controls"],
                          dict.fromkeys(packer.DEFAULT_CONTROLS, False))
         (source / "controls.json").write_text('{"wasd":true}', encoding="utf-8")
@@ -739,6 +753,20 @@ class PackGameTest(unittest.TestCase):
         self.assertFalse(packer.release_history(repo, identity).exists())
         self.assertEqual(output.read_bytes(), (artifacts / "app-debug.apk").read_bytes())
         self.assertFalse(list((repo / "winlator" / "app" / "build" / "generated" / "pack-game").iterdir()))
+
+    def test_apk_requires_upstream_license_and_notice(self):
+        generated = self.temp / "generated"
+        document = packer.stage_pack(packer.validate_pack(self.root), generated)
+        apk = self.temp / "test.apk"
+        for name in ("LGPL-2.1.txt", "NOTICE.txt"):
+            omitted = generated / "assets/packaged" / name
+            self.assertTrue(omitted.is_file())
+            with zipfile.ZipFile(apk, "w") as archive:
+                for path in (generated / "assets").rglob("*"):
+                    if path.is_file() and path != omitted:
+                        archive.write(path, path.relative_to(generated).as_posix())
+            with self.assertRaisesRegex(packer.PackError, "missing pack assets.*" + name):
+                packer.verify_apk(apk, generated, document)
 
     def test_corrupt_apk_payload_fails_hash_verification(self):
         generated = self.temp / "generated"

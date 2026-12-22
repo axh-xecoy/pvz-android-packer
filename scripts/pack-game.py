@@ -29,7 +29,9 @@ import pack_signing
 
 APP_ID = "com.winlator"
 PROFILE = "wined3d-gladio"
-DEFAULT_CONTROLS = {"fps": True, "wasd": False, "wasdSwitch": True, "input": True, "keyboard": True}
+DEFAULT_CONTROLS = {"fps": False, "wasd": False, "wasdSwitch": True, "input": True, "keyboard": True, "mouse": True}
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PACK_NOTICES = {"LGPL-2.1.txt": PROJECT_ROOT / "LICENSE", "NOTICE.txt": PROJECT_ROOT / "NOTICE.txt"}
 PACK_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,95}")
 SEMVER = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -380,9 +382,9 @@ def project_config(root):
         return config
 
     closed_object(config, "pack.json", ("id", "name", "exe"),
-                  ("packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert"))
+                  ("shortName", "packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert"))
     package = safe_text(config["id"], "id")
-    app = {key: config[key] for key in ("id", "name", "icon", "versionCode") if key in config}
+    app = {key: config[key] for key in ("id", "name", "shortName", "icon", "versionCode") if key in config}
     if "version" in config:
         app["versionName"] = config["version"]
     runtime = {}
@@ -407,12 +409,14 @@ def project_config(root):
 def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=None):
     directory_path(root)
     raw = project_config(root)
-    app = closed_object(raw["app"], "app", ("id", "name"), ("icon", "versionCode", "versionName"))
+    app = closed_object(raw["app"], "app", ("id", "name"), ("shortName", "icon", "versionCode", "versionName"))
     if app["id"] != APP_ID:
         pack_runtime.alias_for(app["id"])
     if expected_app_id is not None and app["id"] != expected_app_id:
         raise PackError(f"app.id must be {expected_app_id} for the selected runtime")
     safe_text(app["name"], "app.name")
+    if "shortName" in app:
+        safe_text(app["shortName"], "app.shortName")
     app["versionName"], app["versionCode"] = resolve_version(app, version, version_code)
     icon = None
     if "icon" not in app and any(name_key(p.name) == "icon.ico" for p in root.iterdir()):
@@ -529,6 +533,8 @@ def stage_pack(pack, generated):
     assets = generated / "assets" / "packaged"
     blobs = assets / "blobs"
     blobs.mkdir(parents=True)
+    for name, source in PACK_NOTICES.items():
+        shutil.copyfile(source, assets / name)
     manifest = []
     app = dict(pack.metadata["app"])
     tuning = pack.metadata.get('runtime', {}).get('tuning')
@@ -590,8 +596,13 @@ def stage_pack(pack, generated):
     icons = generated / "res" / "drawable-nodpi"
     values.mkdir(parents=True)
     icons.mkdir(parents=True)
-    label = android_string(pack.metadata["app"]["name"])
-    (values / "pack_branding.xml").write_bytes(f'<resources>\n    <string name="pack_app_name" translatable="false">{label}</string>\n</resources>\n'.encode("utf-8"))
+    label = android_string(app["name"])
+    launcher = android_string(app.get("shortName", app["name"]))
+    branding = (f'<resources>\n'
+                f'    <string name="pack_app_name" translatable="false">{label}</string>\n'
+                f'    <string name="pack_launcher_name" translatable="false">{launcher}</string>\n'
+                f'</resources>\n')
+    (values / "pack_branding.xml").write_bytes(branding.encode("utf-8"))
     if pack.icon is not None:
         if not stat.S_ISREG(node_mode(pack.icon)):
             raise PackError("app.icon changed while staging")
@@ -605,6 +616,8 @@ def stage_pack(pack, generated):
 def verify_apk(apk, generated, document, runtime_hashes=None):
     pack_asset = "assets/packaged/pack.json"
     expected = {"assets/packaged/blobs/" + item["sha256"]: item for item in document["files"]}
+    for name, source in PACK_NOTICES.items():
+        expected["assets/packaged/" + name] = {"sha256": file_sha256(source), "size": source.stat().st_size}
     if document.get("runtime", {}).get("box64") in pack_runtime.BOX64_VARIANTS:
         binary = document["runtime"]["box64Binary"]
         expected["assets/packaged/blobs/" + binary["sha256"]] = binary

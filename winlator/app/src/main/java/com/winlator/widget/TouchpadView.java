@@ -1,4 +1,5 @@
 package com.winlator.widget;
+// Modified by pvz-android-packer on 2026-12-22 to separate pointer movement from virtual mouse buttons.
 
 import android.content.Context;
 import android.graphics.Color;
@@ -36,6 +37,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private boolean pointerButtonLeftEnabled = true;
     private boolean pointerButtonRightEnabled = true;
     private boolean moveCursorToTouchpoint = false;
+    private boolean manualButtons;
     private Finger fingerPointerButtonLeft;
     private Finger fingerPointerButtonRight;
     private float scrollAccumY = 0;
@@ -146,11 +148,30 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         }
     }
 
+    public void setManualButtons(boolean enabled) {
+        if (enabled == manualButtons) return;
+        // Retire the old gesture, including any tap still in its delayed release window.
+        java.util.Arrays.fill(fingers, null);
+        numFingers = 0;
+        if (fingerPointerButtonLeft != null) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+        if (fingerPointerButtonRight != null) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
+        fingerPointerButtonLeft = fingerPointerButtonRight = null;
+        manualButtons = enabled;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         int actionIndex = event.getActionIndex();
         int pointerId = event.getPointerId(actionIndex);
         int actionMasked = event.getActionMasked();
+        if (manualButtons && !event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            if (actionMasked == MotionEvent.ACTION_DOWN) updateXform();
+            if (isEnabled() && (actionMasked == MotionEvent.ACTION_DOWN || actionMasked == MotionEvent.ACTION_MOVE)) {
+                float[] point = XForm.transformPoint(xform, event.getX(), event.getY());
+                xServer.injectPointerMove((int)point[0], (int)point[1]);
+            }
+            return true;
+        }
         if (pointerId >= MAX_FINGERS) return true;
 
         switch (actionMasked) {
@@ -328,6 +349,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private void releasePointerButtonLeft(final Finger finger) {
         if (isEnabled() && pointerButtonLeftEnabled && finger == fingerPointerButtonLeft && xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
             postDelayed(() -> {
+                if (finger != fingerPointerButtonLeft) return;
                 xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
                 fingerPointerButtonLeft = null;
             }, 30);
@@ -337,6 +359,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private void releasePointerButtonRight(final Finger finger) {
         if (isEnabled() && pointerButtonRightEnabled && finger == fingerPointerButtonRight && xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_RIGHT)) {
             postDelayed(() -> {
+                if (finger != fingerPointerButtonRight) return;
                 xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
                 fingerPointerButtonRight = null;
             }, 30);

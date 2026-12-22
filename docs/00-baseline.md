@@ -4,6 +4,8 @@
 
 **用 Winlator 11.2 源码重做，不在旧的 apktool 包上继续改。**
 
+本项目最初基于 [Winlator 11.2 的 30aafbd 提交](https://github.com/brunodev85/winlator/commit/30aafbd)，Android 工程来自 [winlator-app](https://github.com/brunodev85/winlator-app)。以下内容记录当时的技术选型，当前打包流程见[打包指南](15-packager-quickstart.md)。
+
 ## 旧包（`E:\Work\pvzHE\Build-New\android-pack`，产物 `植物大战僵尸杂交版v3.5.apk`）
 
 证据来自 `pack/apktool.yml` 与 `pack/assets/`：

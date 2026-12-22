@@ -1,88 +1,107 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:gravity="center"
-    android:background="#101418"
-    android:paddingHorizontal="36dp"
-    android:paddingVertical="12dp">
-
-    <ImageView
-        android:id="@+id/boot_icon"
-        android:layout_width="64dp"
-        android:layout_height="64dp"
-        android:layout_marginBottom="14dp"
-        android:importantForAccessibility="no"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/boot_title"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="植物大战僵尸 · 杂交版"
-        android:textColor="#F2F4F6"
-        android:textSize="23sp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/boot_subtitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="v3.20.1"
-        android:textColor="#8A9199"
-        android:textSize="14sp" />
-
-    <ProgressBar
-        android:id="@+id/boot_progress"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="280dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
-        android:progressTint="#83D9CA"
-        android:indeterminateTint="#83D9CA"
-        android:max="100"
-        android:progress="0" />
+    android:background="#101418">
 
     <LinearLayout
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
         android:gravity="center"
-        android:layout_marginTop="10dp">
+        android:paddingHorizontal="36dp"
+        android:paddingVertical="12dp">
+
+        <ImageView
+            android:id="@+id/boot_icon"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_marginBottom="14dp"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
 
         <TextView
-            android:id="@+id/boot_status"
+            android:id="@+id/boot_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="植物大战僵尸 · 杂交版"
+            android:textColor="#F2F4F6"
+            android:textSize="23sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/boot_subtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="v3.20.1"
+            android:textColor="#8A9199"
+            android:textSize="14sp" />
+
+        <ProgressBar
+            android:id="@+id/boot_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="280dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:progressTint="#83D9CA"
+            android:indeterminateTint="#83D9CA"
+            android:max="100"
+            android:progress="0" />
+
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:text="正在启动…"
-            android:textColor="#C1CBD2"
-            android:textSize="14sp" />
+            android:layout_marginTop="10dp">
+
+            <TextView
+                android:id="@+id/boot_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="正在启动…"
+                android:textColor="#C1CBD2"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/boot_percent"
+                android:layout_width="44dp"
+                android:gravity="end"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:fontFamily="monospace"
+                android:textColor="#83D9CA"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/boot_percent"
-            android:layout_width="44dp"
-            android:gravity="end"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:fontFamily="monospace"
+            android:id="@+id/boot_reveal"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:gravity="center"
+            android:paddingHorizontal="16dp"
+            android:text="直接显示游戏"
             android:textColor="#83D9CA"
             android:textSize="14sp"
-            android:visibility="gone" />
+            android:visibility="invisible" />
+
     </LinearLayout>
 
     <TextView
-        android:id="@+id/boot_reveal"
+        android:id="@+id/boot_credit"
         android:layout_width="wrap_content"
-        android:layout_height="40dp"
-        android:gravity="center"
-        android:paddingHorizontal="16dp"
-        android:text="直接显示游戏"
-        android:textColor="#83D9CA"
-        android:textSize="14sp"
-        android:visibility="invisible" />
-
-</LinearLayout>
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="16dp"
+        android:layout_marginEnd="22dp"
+        android:text="@string/packaged_author_credit"
+        android:includeFontPadding="false"
+        android:letterSpacing="0.04"
+        android:textColor="#819295"
+        android:textSize="11sp"
+        android:visibility="gone" />
+</FrameLayout>

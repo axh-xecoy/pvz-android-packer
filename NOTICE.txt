@@ -1,0 +1,18 @@
+pvz-android-packer
+https://github.com/axh-xecoy/pvz-android-packer
+
+This independent project uses and modifies Winlator by brunodev85 and
+contributors. It is distributed under the GNU Lesser General Public License
+version 2.1. See LICENSE in the source tree or LGPL-2.1.txt in this APK.
+
+Winlator: https://github.com/brunodev85/winlator
+Original baseline: https://github.com/brunodev85/winlator/commit/30aafbd
+Android sources: https://github.com/brunodev85/winlator-app
+
+Changes through 2026-12-22 include packaging, game startup, touch controls,
+rendering, application lifecycle and audio timing. See the project's Git
+history for the changes to individual files and their dates.
+
+Third-party components, including Wine and Box64, retain their respective
+copyrights and licenses. Game software, artwork and data are separate from
+the packager and are not licensed by this notice.

@@ -14,6 +14,9 @@ import android.view.WindowManager;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.core.graphics.Insets;
+import androidx.core.view.WindowInsetsCompat;
+
 import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
 
@@ -62,6 +65,16 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         icon.setVisibility(View.VISIBLE);
         TextView title = screen.findViewById(R.id.boot_title);
         title.setText(activity.getApplicationInfo().loadLabel(activity.getPackageManager()));
+        View credit = screen.findViewById(R.id.boot_credit);
+        credit.setVisibility(View.VISIBLE);
+        credit.setOnApplyWindowInsetsListener((view, insets) -> {
+            // The game drawer consumes system bars before dispatching to the cover.
+            android.view.WindowInsets root = view.getRootWindowInsets();
+            Insets safe = WindowInsetsCompat.toWindowInsetsCompat(root != null ? root : insets, view)
+                    .getInsets(WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.navigationBars());
+            view.setPadding(safe.left, safe.top, safe.right, 0);
+            return insets;
+        });
         TextView subtitle = screen.findViewById(R.id.boot_subtitle);
         try {
             subtitle.setText(activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName);
