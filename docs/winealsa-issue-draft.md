@@ -1,13 +1,34 @@
 # Downstream investigation of choppy playback after a five-minute pause
 
-**Local notes only.** The Android results below come from a third-party wrapper. They do not establish that an unmodified Wine development build reproduces the symptom.
+**Local notes only.** The Linux experiment measures audio event timing on unmodified Wine. The separate Android experiment includes a listening test on a third-party wrapper.
 
 ## Before filing at WineHQ
 
 - Follow the [WineHQ reporting guidelines](https://gitlab.winehq.org/wine/wine/-/wikis/Bugs). Check [Bugzilla](https://bugs.winehq.org/), [Known Issues](https://gitlab.winehq.org/wine/wine/-/wikis/Known-Issues) and [AppDB](https://appdb.winehq.org/) for duplicates. The Bugzilla search is still pending.
-- Reproduce with the latest unmodified development Wine, a fresh prefix, default settings and no third-party wrapper. Record the actual audio backend. If ALSA requires a separate configuration, distinguish that run from the default one.
+- Check for a newer development build before filing. An audible reproduction on a real ALSA output is still outstanding. The headless test below used a virtual sink.
 - Write a short English report about one symptom. Name the reproducing application and version in the summary. Include the exact Wine build, OS, architecture, audio hardware and driver, steps, expected and observed results. Attach the complete terminal output as a text file after checking for private information. Link the official download if available.
 - The local workaround and test code were generated with LLM assistance. Do not submit that code to WineHQ. See the [Developer FAQ](https://gitlab.winehq.org/wine/wine/-/wikis/Developer-FAQ) and [Clean Room Guidelines](https://gitlab.winehq.org/wine/wine/-/wikis/Clean-Room-Guidelines).
+
+## Linux timing experiment
+
+WineHQ wine-devel 12.0~rc3~trixie-1, x86_64 Linux 6.1.0-44-amd64, isolated Debian 13 userspace, Xvfb and libasound 1.2.14. WineHQ package hashes were verified against its signed repository index. No Box64, Winlator, game binaries, Wine patches or DLL overrides were used.
+
+The initial default audio endpoint check failed because the isolated environment had no physical sound devices. For the timing test the user-level ALSA default PCM was set to the null sink. The test prefix was copied from a newly initialized prefix. The loaded modules were verified in each process's memory map. PE32 used i386-unix/winealsa.so and PE64 used x86_64-unix/winealsa.so. This is a different 32-bit execution path from the Android build.
+
+1. Open a shared, event-driven WASAPI render stream at the mix format. Both clients reported 48 kHz, a 10 ms device period and a 2400-frame buffer. Prime the buffer and refill available space with silence on each event.
+2. Count event wakeups in roughly one-second intervals using elapsed time. Wait indefinitely for each event. A pilot with a four-second wait timed out across the suspension and was excluded.
+3. After five seconds of playback, send SIGSTOP to the Windows client process, keep the host and wineserver running, then send SIGCONT after the chosen interval. Keep the same stream open.
+4. Discard the initial interval and the interval spanning the stop. Compare the remaining baseline intervals with the first 30 complete intervals after resuming. Each architecture and duration used its own process. These are observed event wakeups, not frames played or a direct measurement of the timer's sleep requests.
+
+All six clients started at 100 events per second. [Measured rates](benchmarks/winealsa-resume.csv) after resuming on 2026-12-22 were as follows.
+
+| Suspension | PE32 events/s | PE64 events/s |
+| --- | ---: | ---: |
+| 125 s | 194.231 | 194.220 |
+| 215 s | 65.811 | 65.789 |
+| 300 s | 65.806 | 65.809 |
+
+The direction of the change reverses between 125 and 215 seconds for both client architectures, consistent with the [Wine 12.0-rc3 timer arithmetic](https://github.com/wine-mirror/wine/blob/wine-12.0-rc3/dlls/winealsa.drv/alsa.c#L1519-L1548). One trial per condition establishes a timing reproduction on this host. No listening test was performed on Linux.
 
 ## Observed on Android
 
@@ -15,15 +36,9 @@ In Plants vs. Zombies Hybrid Edition 3.20.1, playback became choppy after return
 
 ## Scope
 
-Observed with Wine 10.10-based x86_64 Unix ALSA driver, a PE32 game under WoW64, Box64 and an Android ALSA bridge. The application suspends the guest processes with SIGSTOP and resumes them with SIGCONT. Its monotonic clock keeps advancing. A stock Linux end-to-end reproduction and a PE64 application test are still outstanding.
+Observed with a Wine 10.10-based x86_64 Unix ALSA driver, a PE32 game under WoW64, Box64 and an Android ALSA bridge. The application suspends the guest processes with SIGSTOP and resumes them with SIGCONT. Its monotonic clock keeps advancing.
 
 The same narrowing appears in [Wine 10.10](https://github.com/wine-mirror/wine/blob/wine-10.10/dlls/winealsa.drv/alsa.c#L1634-L1664) and [the inspected development source](https://github.com/wine-mirror/wine/blob/5a66c3e86945710eba479f35374e317de3bb853a/dlls/winealsa.drv/alsa.c#L1519-L1548) in `alsa_timer_loop`.
-
-## Proposed reproduction on stock Wine
-
-1. Run a continuous 48 kHz render stream with the default configuration. Record which audio backend actually loaded and the callback cadence. Repeat separately with ALSA if necessary.
-2. Suspend the client process that owns the stream for 300 seconds, keeping the host awake. Resume that process without reopening the stream.
-3. Compare the first computed delay and subsequent callback cadence with a shorter pause, for example 125 seconds. Log the 64-bit deadline error before conversion, the narrowed adjustment and the next delay.
 
 ## Isolated arithmetic reproduction
 
