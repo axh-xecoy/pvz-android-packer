@@ -89,6 +89,10 @@ python scripts/pack-game.py 'D:\my-game' --version 1.2.3
 
 本仓库默认忽略游戏和覆盖文件，配置和 `icon.ico` 会由 Git 跟踪。请勿将密码或私人数据写入配置。
 
+## 开发手记
+
+[从 Winlator 到独立 APK：我如何优化 32 位 PVZ](docs/65-optimization-retrospective.md) 记录了我为什么选择浓雾选卡页做基准、怎样定位渲染和转译开销，以及哪些实验最终进入了正式版。
+
 ## 开源许可
 
 本项目沿用 Winlator 的 [GNU LGPL 2.1](LICENSE)。各第三方组件保留自身的版权声明与许可证。打包器的开源许可不授予游戏程序、素材、图标或玩家存档的分发权。
