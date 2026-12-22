@@ -15,6 +15,9 @@ import com.winlator.xserver.XServer;
 /** One touch owns a key until release, cancellation or a panel/focus change. */
 @SuppressLint({"AppCompatCustomView", "ClickableViewAccessibility"})
 final class GameKey extends TextView {
+    static final int PAD_SIZE_DP = 60;
+    static final int PAD_GAP_DP = 8;
+
     private final Runnable pressAction, releaseAction;
     private boolean down;
 
@@ -30,7 +33,8 @@ final class GameKey extends TextView {
         setGravity(Gravity.CENTER);
         setIncludeFontPadding(false);
         setTextColor(0xffffffff);
-        setTextSize(TypedValue.COMPLEX_UNIT_DIP, pad ? 22 : (label.length() > 1 ? 12 : 15));
+        boolean single = label.length() == 1;
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, pad ? (single ? 22 : 17) : (single ? 15 : 12));
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_pressed}, keyBackground(0xff146681, pad));
         bg.addState(new int[0], keyBackground(pad ? 0x77000000 : 0xf3343e4c, pad));

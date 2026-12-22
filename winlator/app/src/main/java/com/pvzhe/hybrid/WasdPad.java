@@ -9,9 +9,6 @@ import com.winlator.xserver.XServer;
 
 /** Empty space passes through to the game's touchpad. */
 final class WasdPad extends FrameLayout {
-    private static final int KEY_SIZE_DP = 60;
-    private static final int GAP_DP = 8;
-
     WasdPad(Context context, XServer server) {
         super(context);
         setMotionEventSplittingEnabled(true);
@@ -23,8 +20,8 @@ final class WasdPad extends FrameLayout {
 
     private void addKey(XServer server, String label, XKeycode key, int column, int row) {
         float dp = getResources().getDisplayMetrics().density;
-        int size = Math.round(KEY_SIZE_DP * dp);
-        int step = size + Math.round(GAP_DP * dp);
+        int size = Math.round(GameKey.PAD_SIZE_DP * dp);
+        int step = size + Math.round(GameKey.PAD_GAP_DP * dp);
         LayoutParams lp = new LayoutParams(size, size, Gravity.TOP | Gravity.LEFT);
         lp.leftMargin = column * step;
         lp.topMargin = row * step;

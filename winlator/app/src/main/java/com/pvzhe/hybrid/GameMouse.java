@@ -1,8 +1,6 @@
 package com.pvzhe.hybrid;
 
 import android.content.Context;
-import android.graphics.drawable.GradientDrawable;
-import android.util.TypedValue;
 import android.widget.LinearLayout;
 
 import com.winlator.xserver.Pointer;
@@ -14,12 +12,6 @@ final class GameMouse extends LinearLayout {
         super(context);
         setMotionEventSplittingEnabled(true);
         setClickable(true);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(12));
-        bg.setColor(0xd010151e);
-        setBackground(bg);
-        int gap = dp(4);
-        setPadding(gap, gap, gap, gap);
         addButton(server, "左键", Pointer.Button.BUTTON_LEFT);
         addButton(server, "中键", Pointer.Button.BUTTON_MIDDLE);
         addButton(server, "右键", Pointer.Button.BUTTON_RIGHT);
@@ -30,12 +22,12 @@ final class GameMouse extends LinearLayout {
     }
 
     private void addButton(XServer server, String label, Pointer.Button button) {
-        GameKey key = new GameKey(getContext(), label, false,
+        GameKey key = new GameKey(getContext(), label, true,
                 () -> server.injectPointerButtonPress(button),
                 () -> server.injectPointerButtonRelease(button));
-        key.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        LayoutParams lp = new LayoutParams(dp(60), dp(48));
-        if (getChildCount() > 0) lp.leftMargin = dp(4);
+        int size = dp(GameKey.PAD_SIZE_DP);
+        LayoutParams lp = new LayoutParams(size, size);
+        if (getChildCount() > 0) lp.leftMargin = dp(GameKey.PAD_GAP_DP);
         addView(key, lp);
     }
 

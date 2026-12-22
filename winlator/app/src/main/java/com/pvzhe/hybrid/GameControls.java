@@ -130,27 +130,26 @@ public final class GameControls {
     }
 
     public void onWindowInsets(WindowInsets insets) {
-        if ((keyboard == null && mouse == null) || insets == null) return;
+        if ((keyboard == null && mouse == null && pad == null) || insets == null) return;
         Insets safe = WindowInsetsCompat.toWindowInsetsCompat(insets, root).getInsets(
                 WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.systemGestures()
                         | WindowInsetsCompat.Type.navigationBars());
-        if (mouse != null) {
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mouse.getLayoutParams();
-            int left = Math.max(dp(20), safe.left + dp(8));
-            int bottom = Math.max(dp(20), safe.bottom + dp(8));
-            if (lp.leftMargin != left || lp.bottomMargin != bottom) {
-                lp.leftMargin = left;
-                lp.bottomMargin = bottom;
-                mouse.setLayoutParams(lp);
-            }
-        }
-        if (keyboard == null) return;
-        // Mirror the larger inset so that a cutout on either side never shifts the center.
+        // Keep the two bottom rows aligned and mirror the larger inset on rotation.
         int side = dp(8) + Math.max(safe.left, safe.right);
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) keyboard.getLayoutParams();
-        if (lp.leftMargin == side && lp.rightMargin == side) return;
+        int padSide = Math.max(dp(20), side);
+        int bottom = Math.max(dp(20), safe.bottom + dp(8));
+        updateMargins(mouse, padSide, bottom);
+        updateMargins(pad, padSide, bottom);
+        updateMargins(keyboard, side, dp(8));
+    }
+
+    private void updateMargins(View panel, int side, int bottom) {
+        if (panel == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panel.getLayoutParams();
+        if (lp.leftMargin == side && lp.rightMargin == side && lp.bottomMargin == bottom) return;
         lp.leftMargin = lp.rightMargin = side;
-        keyboard.setLayoutParams(lp);
+        lp.bottomMargin = bottom;
+        panel.setLayoutParams(lp);
     }
 
     private void toggleKeyboard() {
