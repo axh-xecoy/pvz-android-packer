@@ -1,5 +1,5 @@
 package com.winlator.widget;
-// Modified by pvz-android-packer on 2026-12-22 to separate pointer movement from virtual mouse buttons.
+// Modified by pvz-android-packer on 2026-12-22 for virtual mouse buttons and gesture cancellation.
 
 import android.content.Context;
 import android.graphics.Color;
@@ -150,13 +150,19 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     public void setManualButtons(boolean enabled) {
         if (enabled == manualButtons) return;
-        // Retire the old gesture, including any tap still in its delayed release window.
+        cancelTouchGesture();
+        manualButtons = enabled;
+    }
+
+    private void cancelTouchGesture() {
         java.util.Arrays.fill(fingers, null);
         numFingers = 0;
+        scrollAccumY = 0;
+        scrolling = false;
+        // Release only buttons owned by this gesture. Delayed tap callbacks check the owner.
         if (fingerPointerButtonLeft != null) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
         if (fingerPointerButtonRight != null) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
         fingerPointerButtonLeft = fingerPointerButtonRight = null;
-        manualButtons = enabled;
     }
 
     @Override
@@ -171,6 +177,15 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 xServer.injectPointerMove((int)point[0], (int)point[1]);
             }
             return true;
+        }
+        // A system gesture can take over a drag without sending individual finger-up events.
+        // CANCEL applies to the whole stream, regardless of the first pointer's ID.
+        if (actionMasked == MotionEvent.ACTION_CANCEL) {
+            cancelTouchGesture();
+            return true;
+        }
+        if (actionMasked == MotionEvent.ACTION_DOWN && numFingers != 0 && !event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            cancelTouchGesture();
         }
         if (pointerId >= MAX_FINGERS) return true;
 
@@ -215,10 +230,6 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                     fingers[pointerId] = null;
                     numFingers--;
                 }
-                break;
-            case MotionEvent.ACTION_CANCEL:
-                for (byte i = 0; i < MAX_FINGERS; i++) fingers[i] = null;
-                numFingers = 0;
                 break;
         }
 
