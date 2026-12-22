@@ -40,6 +40,13 @@ def executable_bytes():
     return data
 
 
+def canvas_bytes(w, h):
+    pushes = struct.pack("<BIBI", 0x68, h, 0x68, w) * 6
+    stores = (b"\xc7\x44\x24\x30" + struct.pack("<I", w)
+              + b"\xc7\x44\x24\x34" + struct.pack("<I", h)) * 3
+    return pushes, stores
+
+
 class PackGameTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -592,24 +599,83 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(generic["packId"], "default")
         self.assertNotIn("tuning", generic["runtime"])
         self.assertNotIn("box64", generic["runtime"])
-        with patch.object(packer.pack_classic, "ORIGINAL", packer.file_sha256(exe)):
+        for identity in (b"LawnStrings.txt", b"PopCap\\PlantsVsZombies"):
+            exe.write_bytes(executable_bytes() + b"DDRAW.DLL\0DirectDrawCreateEx\0" + identity)
             pack = validate()
             self.assertEqual(pack.metadata["packId"], generic["packId"])
             self.assertEqual(pack.metadata["runtime"]["tuning"], packer.pack_classic.GLES)
             self.assertEqual(pack.metadata["runtime"]["box64"], "scan")
-            wrapper = game / "DDraw.dll"
-            wrapper.write_bytes(b"custom")
-            self.assertEqual(validate().metadata["runtime"], generic["runtime"])
-            wrapper.unlink()
-            self.config.update(preset="pvz-classic", packId="existing-id")
-            self.write_config()
-            manual = validate().metadata
-            self.assertEqual(manual["packId"], "existing-id")
-            self.assertEqual(manual["runtime"]["tuning"], "pvz-classic")
-            self.assertNotIn("box64", manual["runtime"])
-            exe.write_bytes(executable_bytes() + b"changed")
-            with self.assertRaisesRegex(packer.PackError, "EXE changed"):
-                packer.stage_pack(pack, self.temp / "changed")
+            self.assertEqual(pack.detected_exe_sha256, packer.file_sha256(exe))
+            self.assertIn(("D", "Game", "ddraw.dll"), pack.files)
+        wrapper = game / "DDraw.dll"
+        wrapper.write_bytes(b"custom")
+        self.assertEqual(validate().metadata["runtime"], generic["runtime"])
+        wrapper.unlink()
+        exe.write_bytes(exe.read_bytes() + b"".join(canvas_bytes(880, 600)))
+        detected = validate().metadata["runtime"]
+        self.assertEqual(detected["screenSize"], "880x600")
+        self.assertEqual(detected["tuning"], packer.pack_classic.RENDERER)
+        self.config.update(screenSize="800x600", box64="cmp", presentFlipInvert=False)
+        self.write_config()
+        other = validate().metadata["runtime"]
+        self.assertEqual(other["screenSize"], "800x600")
+        self.assertEqual(other["tuning"], packer.pack_classic.RENDERER)
+        self.assertEqual(other["box64"], "cmp")
+        self.assertFalse(other["presentFlipInvert"])
+        custom = game / "D3DIM700.dll"
+        custom.write_bytes(b"custom")
+        self.assertNotIn("tuning", validate().metadata["runtime"])
+        custom.unlink()
+        del self.config["box64"]
+        self.config.update(preset="pvz-classic", packId="existing-id")
+        self.write_config()
+        manual = validate().metadata
+        self.assertEqual(manual["packId"], "existing-id")
+        self.assertEqual(manual["runtime"]["tuning"], "pvz-classic")
+        self.assertNotIn("box64", manual["runtime"])
+        exe.write_bytes(exe.read_bytes() + b"changed")
+        with self.assertRaisesRegex(packer.PackError, "EXE changed"):
+            packer.stage_pack(pack, self.temp / "changed")
+
+    def test_directdraw_detection_requires_both_engine_and_api(self):
+        for data in (b"ddraw.dll\0DirectDrawCreate", b"LawnStrings.txt\0ddraw.dll",
+                     b"LawnStrings.txt\0DirectDrawCreateEx"):
+            self.exe.write_bytes(data)
+            self.assertIsNone(packer.pack_classic.detect_renderer(self.exe))
+        self.exe.write_bytes(bytes(1024 * 1024 - 4) + b"ddraw.dll\0DirectDrawCreate\0LawnStrings.txt")
+        profile = packer.pack_classic.detect_renderer(self.exe)
+        self.assertEqual(profile.sha256, packer.file_sha256(self.exe))
+        self.assertIsNone(profile.screen_size)
+
+    def test_canvas_detection_requires_independent_consistent_evidence(self):
+        header = executable_bytes() + b"ddraw.dll\0DirectDrawCreateEx\0LawnStrings.txt"
+
+        def detect(data):
+            self.exe.write_bytes(header + data)
+            return packer.pack_classic.detect_renderer(self.exe).screen_size
+
+        pushes, stores = canvas_bytes(880, 600)
+        self.assertIsNone(detect(pushes))
+        self.assertIsNone(detect(stores))
+        self.assertEqual(detect(pushes + stores), "880x600")
+        self.assertIsNone(detect(pushes + stores + b"".join(canvas_bytes(800, 600))))
+        self.assertEqual(detect(b"".join(canvas_bytes(1024, 768))), "1024x768")
+
+    def test_64bit_pvz_markers_do_not_inject_a_32bit_renderer(self):
+        self.config = {"id": "com.winlator", "name": "Demo", "version": "1.0.0",
+                       "exe": "D:/Game/demo.exe", "icon": "icon.png"}
+        self.write_config()
+        game = self.root / "game"
+        game.mkdir()
+        exe = executable_bytes() + b"ddraw.dll\0DirectDrawCreate\0LawnStrings.txt"
+        struct.pack_into("<H", exe, 68, 0x8664)
+        struct.pack_into("<H", exe, 88, 0x20b)
+        (game / "demo.exe").write_bytes(exe)
+        (self.root / "registry.json").write_text("[]")
+        (self.root / "controls.json").write_text("{}")
+        pack = packer.validate_pack(self.root)
+        self.assertNotIn("tuning", pack.metadata["runtime"])
+        self.assertNotIn(("D", "Game", "ddraw.dll"), pack.files)
 
     def test_independent_controls(self):
         keys = ("fps", "wasd", "wasdSwitch", "input", "keyboard", "mouse")

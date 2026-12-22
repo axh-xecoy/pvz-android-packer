@@ -87,7 +87,13 @@ app/
 
 ### 自动选择运行配置
 
-正常打包无需填写 `preset` 或 `box64`。打包器校验经典杂交版 3.20.1 原始 EXE 的 SHA-256，在 1080×600、工作目录与 EXE 同目录且没有自带 `ddraw.dll` 时，自动使用 [Gladio 直接渲染](48-gles-scene.md) 和 [Box64 scan](59-dual-scan.md)。不会修改游戏 EXE。未命中时使用通用配置，保留作者自带的 DLL。
+正常打包无需填写 `preset` 或 `box64`。打包器从 32 位 x86 EXE 中查找 DirectDraw 接口和 PVZ 一代引擎的特征。自动模式保留 EXE 原始字节，不依赖版本号、文件名或特定版本的哈希。加壳或更换了图形接口的改版可能无法识别，此时沿用通用配置。
+
+运行 `python scripts/pack-game.py --validate-only`。若输出 `Detected PvZ DirectDraw`，请查看同一行的虚拟桌面尺寸、渲染预设和 Box64 版本。
+
+- **画布尺寸**由程序中反复出现的宽高参数推断。两类证据不一致或有多个候选时沿用默认的 1080×600。遇到黑屏、裁切或识别错误，优先核对游戏的原始分辨率。手动填写的 `screenSize` 优先，例如 `"screenSize": "880x600"`。
+- **渲染优化**要求工作目录与 EXE 同目录，且没有自带 `ddraw.dll` 或 `d3dim700.dll`。满足条件时默认启用 [Box64 scan](59-dual-scan.md)。1080×600 使用支持 [Gladio 直接渲染](48-gles-scene.md) 的模块，其他尺寸使用 [WineD3D 图集合批模块](35-adreno-atlas.md)。
+- **已有补丁**会原样保留。游戏可能通过系统路径加载 DirectDraw，光看游戏目录里有没有 `ddraw.dll` 无法确认实际加载了哪一份。
 
 如需手动指定，显式的 `preset` 会关闭整套自动选择。`pvz-classic` 使用 Wine 内置 DirectDraw，`pvz-classic-gles` 和 [pvz-classic-renderer](35-adreno-atlas.md) 会加入渲染 DLL。[pvz-classic-optimized](32-classic-release.md) 仅适用于指定版本，会修改打包副本中的 EXE。32 位 x86 程序可以显式指定 `box64` 为 `cmp` 或 `scan`。如需恢复内置 Box64，可显式指定 `preset` 并省略 `box64`。
 

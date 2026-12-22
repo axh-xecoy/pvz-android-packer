@@ -87,7 +87,7 @@ python scripts/pack-game.py 'D:\my-game' --version 1.2.3 --validate-only
 python scripts/pack-game.py 'D:\my-game' --version 1.2.3
 ```
 
-打包器自动识别已验证的经典杂交版 3.20.1 原始 EXE，选择 [Gladio 直接渲染](docs/48-gles-scene.md) 和 [Box64 扫描优化](docs/59-dual-scan.md)，保留原始 EXE。其他游戏默认使用通用配置。具体条件及手动覆盖见[打包指南](docs/15-packager-quickstart.md)。
+打包器会识别使用 DirectDraw 的 32 位 PVZ 一代原版和改版，推断桌面尺寸，并自动选择渲染和 Box64 优化。自动模式保留原始 EXE 和游戏自带的 `ddraw.dll`、`d3dim700.dll`。运行 `--validate-only` 可查看识别结果。若画面黑屏或被裁切，可在 `pack.json` 中指定游戏的实际分辨率，例如 `"screenSize": "800x600"`。详见[打包指南](docs/15-packager-quickstart.md#自动选择运行配置)。
 
 本仓库默认忽略游戏和覆盖文件，配置和 `icon.ico` 会由 Git 跟踪。请勿将密码或私人数据写入配置。
 

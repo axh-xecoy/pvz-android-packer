@@ -55,7 +55,7 @@ class Pack:
     metadata: dict
     icon: Path | None
     files: dict
-    auto_classic: bool = False
+    detected_exe_sha256: str | None = None
 
 
 def closed_object(value, location, required, optional=()):
@@ -473,17 +473,21 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         metadata["controls"] = raw["controls"]
     if overlays:
         metadata["overlays"] = ["/".join(parts) for parts in sorted(overlays)]
-    auto_classic = False
+    detected_exe_sha256 = None
     if "runtime" in raw:
         runtime = closed_object(raw["runtime"], "runtime", (), ("profile", "screenSize", "presentFlipInvert", "tuning", "box64"))
-        # Only select the tested combination for a matching original game.
-        # A bundled DirectDraw wrapper or explicit tuning belongs to the author.
-        if (mount is not None and machine == 0x14c and "tuning" not in runtime and
-                runtime.get("screenSize", "1080x600") == "1080x600" and exe[:-1] == cwd and
-                not any(name_key(p.name) == "ddraw.dll" for p in files[exe].parent.iterdir()) and
-                file_sha256(files[exe]) == pack_classic.ORIGINAL):
-            auto_classic = True
-            runtime = {"tuning": pack_classic.GLES, "box64": "scan", "presentFlipInvert": "auto", **runtime}
+        # Never override an author's wrapper or use the version-specific EXE patch here.
+        if mount is not None and machine == 0x14c and "tuning" not in runtime:
+            profile = pack_classic.detect_renderer(files[exe])
+            if profile:
+                detected_exe_sha256 = profile.sha256
+                if profile.screen_size and "screenSize" not in runtime:
+                    runtime = {**runtime, "screenSize": profile.screen_size}
+                if exe[:-1] == cwd and not any(name_key(p.name) in ("ddraw.dll", "d3dim700.dll")
+                                              for p in files[exe].parent.iterdir()):
+                    screen = runtime.get("screenSize", "1080x600")
+                    tuning = pack_classic.GLES if screen == "1080x600" else pack_classic.RENDERER
+                    runtime = {"tuning": tuning, "box64": "scan", "presentFlipInvert": "auto", **runtime}
         if runtime.get("profile", PROFILE) != PROFILE:
             raise PackError(f"runtime.profile must be {PROFILE}")
         metadata["runtime"] = {"profile": PROFILE}
@@ -520,7 +524,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         else:
             pack_classic.verify(file_sha256(files[exe]), pack_classic.ORIGINAL, 'game EXE')
             files[dll] = pack_classic.modules()[1]
-    return Pack(metadata, icon, files, auto_classic)
+    return Pack(metadata, icon, files, detected_exe_sha256)
 
 
 def android_string(text):
@@ -557,7 +561,7 @@ def stage_pack(pack, generated):
                 size += len(data)
         if windows_path(parts) == pack.metadata["launch"]["exe"]:
             machine = validate_pe(dest)
-            if pack.auto_classic and digest.hexdigest() != pack_classic.ORIGINAL:
+            if pack.detected_exe_sha256 and digest.hexdigest() != pack.detected_exe_sha256:
                 raise PackError("auto-detected EXE changed while staging")
             if box64_variant and machine != 0x14c:
                 raise PackError(f'Box64 {box64_variant} requires a 32-bit x86 executable')
@@ -903,6 +907,10 @@ def main(argv=None):
         expected_id = experimental_runtime_profile(args.runtime_candidate)['applicationId'] if args.runtime_candidate else None
         pack = validate_pack(root, expected_id, version=args.version, version_code=args.version_code)
         app = pack.metadata["app"]
+        runtime = pack.metadata.get("runtime", {})
+        if pack.detected_exe_sha256:
+            print(f"Detected PvZ DirectDraw. Desktop={runtime.get('screenSize', '1080x600')} "
+                  f"preset={runtime.get('tuning', 'default')} box64={runtime.get('box64', 'builtin')}")
         previous = None
         if args.variant == "release":
             pack_output.check_history(release_history(repo, app), app)
