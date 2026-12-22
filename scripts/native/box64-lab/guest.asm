@@ -102,8 +102,18 @@ align 32
 %endif
     add ebx, eax
     dec ebp
+%ifdef ROTATING_SCAN
+    ; The sparse harness supplies a multiple of 32 repetitions.
+    jz done
+    add edi, 4096
+    test ebp, 31
+    jnz %1
+    sub edi, 32*4096
+    jmp %1
+%else
     jnz %1
     jmp done
+%endif
 %endmacro
 scan guarded,1,1
 scan reg,1,0

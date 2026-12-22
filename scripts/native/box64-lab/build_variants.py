@@ -155,10 +155,15 @@ def build(source, tools, root, out, gcc=None, small_only=False, bad_signal=True,
         sparse_guests(tools, out)
         variants.append('strip')
     if experiment:
-        if experiment in ('early', 'landing', 'scalar-landing', 'hoist8', 'exact8'):
+        if experiment in ('early', 'landing', 'scalar-landing', 'hoist8', 'exact8', 'split8'):
             call_guest(tools, out)
-        if experiment in ('hoist8', 'exact8'):
+        if experiment in ('hoist8', 'exact8', 'split8'):
             variants.append('landing')
+            if experiment == 'split8':
+                variants.append('hoist8')
+                run('nasm', '-felf64', HERE/'fault.asm', '-o', out/'fault.o')
+                run(tools/'ld.lld.exe', '-static', '-z', 'noexecstack', '-z', 'max-page-size=16384',
+                    out/'fault.o', '-o', out/'fault')
             run('nasm', '-felf64', HERE/'stop.asm', '-o', out/'stop.o')
             run(tools/'ld.lld.exe', '-static', '-z', 'noexecstack', '-z', 'max-page-size=16384',
                 out/'stop.o', '-o', out/'stop')
@@ -203,8 +208,8 @@ if __name__ == '__main__':
     p.add_argument('--loop', action='store_true', help='Also build the loop experiment and indexed probes.')
     p.add_argument('--cluster', action='store_true', help='Build loop and forward dispatch experiments.')
     p.add_argument('--zero-run', action='store_true', help='Also build bounded runs of indexed zero comparisons.')
-    p.add_argument('--experiment', choices=('pair', 'early', 'trace', 'landing', 'scalar-landing', 'exact8', 'hoist8'),
-                   help='hoist8 builds the scan preset. landing enables experimental paired reads.')
+    p.add_argument('--experiment', choices=('pair', 'early', 'trace', 'landing', 'scalar-landing', 'exact8', 'hoist8', 'split8'),
+                   help='hoist8 builds scan. split8 adds experimental deferred updates and fault checks.')
     p.add_argument('--bad-signal', action=argparse.BooleanOptionalAction, default=True,
                    help='Use the Box64 Android glibc signal workaround (default on).')
     args = p.parse_args()

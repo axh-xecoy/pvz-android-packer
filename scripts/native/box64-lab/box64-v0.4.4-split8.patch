@@ -1,0 +1,62 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1456,8 +1456,8 @@
+ #if STEP >= 2
+                     /* For a 32-bit indexed test, execute a bounded run of the
+                      * zero path inside the CMP. Preserve separate scalar loads,
+-                     * source order, the faulting guest IP, and both GPRs at each
+-                     * load. The nonzero path and the tail always use normal code. */
++                     * and order. Commit GPRs at group boundaries and hits. For
++                     * stable page mappings only; no async state reconstruction. */
+                     if (rex.is32bits && !rex.w && opcode == 0x83 && nextop == 0x7c
+                             && !i64 && wback == x2 && ed == x1 && ninst > 0
+                             && ninst+1 < dyn->size && !BOX64ENV(dynarec_strongmem)
+@@ -1489,7 +1489,7 @@
+                                     && (((p[2]&7) == idx) != (((p[2]>>3)&7) == idx))
+                                     && !dyn->insts[inc].x64.gen_flags && !l->need_before && !l->barrier
+                                     && !m->barrier && !j->barrier && !dyn->insts[top].wfe) {
+-                                enum { GROUP = 8, LANES = GROUP + 1, EXTRA = 13 + 4*GROUP + 3 };
++                                enum { GROUP = 8, LANES = GROUP + 1, EXTRA = 13 + 4 + 2*GROUP + 6 + 3*GROUP };
+                                 uint32_t lo = 4096, hi = 0, limit = 0;
+                                 int last = inc;
+                                 for (int c = inc+1; c+1 < dyn->size && c <= inc+17; c += 2) {
+@@ -1539,15 +1539,35 @@
+                                         Bcond(cCS, done - dyn->native_size);
+                                         SUBw_U12(x3, x3, GROUP);
+                                         const int again = dyn->native_size;
+-                                        for (int k = 1; k < LANES; ++k) {
+-                                            ADDw_U12(TO_NAT(idx), TO_NAT(idx), 1);
+-                                            ADDw_U12(TO_NAT(tmpreg), TO_NAT(tmpreg), 1);
++                                        const int exits = done - 12*GROUP;
++                                        /* The first dword was read by GETED. Keep all
++                                         * deferred reads on its 4 KiB subpage. For a
++                                         * crossing, resume ordinary single-word scans. */
++                                        if (fixedaddress < 0) {
++                                            SUBw_U12(x4, x2, -fixedaddress);
++                                        } else {
++                                            ADDw_U12(x4, x2, fixedaddress);
++                                        }
++                                        UBFXw(x4, x4, 0, 12);
++                                        CMPSw_U12(x4, 4096 - 4*(GROUP+1));
++                                        Bcond(cHI, done - dyn->native_size);
++                                        /* Every load has a distinct exit. Do not read
++                                         * beyond a hit, even within the same page. */
++                                        for (int k = 1; k <= GROUP; ++k) {
+                                             LDURw_I9(x1, x2, fixedaddress+4*k);
+-                                            CBNZw(x1, done-dyn->native_size);
++                                            CBNZw(x1, exits + 12*(k-1) - dyn->native_size);
+                                         }
++                                        ADDw_U12(TO_NAT(idx), TO_NAT(idx), GROUP);
++                                        ADDw_U12(TO_NAT(tmpreg), TO_NAT(tmpreg), GROUP);
+                                         ADDw_U12(x2, x2, 4*GROUP);
+                                         CMPSw_REG(TO_NAT(idx), x3);
+                                         Bcond(cLS, again - dyn->native_size);
++                                        B(done - dyn->native_size);
++                                        for (int k = 1; k <= GROUP; ++k) {
++                                            ADDw_U12(TO_NAT(idx), TO_NAT(idx), k);
++                                            ADDw_U12(TO_NAT(tmpreg), TO_NAT(tmpreg), k);
++                                            B(done - dyn->native_size);
++                                        }
+                                     } else
+ #endif
+                                     { for (int k = 0; k < EXTRA; ++k) { NOP; } }

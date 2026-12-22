@@ -4,7 +4,12 @@ typedef unsigned long u64;
 struct stamp { long sec, ns; };
 #ifdef INDEXED_SCAN
 /* Reserve space before the array for the base-relative counter. */
+#ifdef ROTATING_SCAN
+/* Each next counter is in the unused end of the preceding 4 KiB slot. */
+static struct { u32 space[2064]; u32 input[32*1024]; } memory __attribute__((aligned(64)));
+#else
 static struct { u32 space[2064]; u32 input[564]; } memory __attribute__((aligned(64)));
+#endif
 #define values memory.input
 #else
 static u32 values[564] __attribute__((aligned(64)));
@@ -70,6 +75,27 @@ void run(void) {
             measure(r&1 ? 4-m : m, r, 16384, 64);
     die(0);
 #elif defined(SPARSE_BENCH)
+#ifdef ROTATING_SCAN
+    const u32 targets[] = {0, 3, 13, 66, 280, 557, 559};
+    u32 seed = 137;
+    for (u32 i=0; i<7; ++i) {
+        for (u32 row=0; row<32; ++row) {
+            u32 left = targets[i], remaining = 559;
+            for (u32 j=0; j<563; ++j) {
+                u32 hit = 1;  /* excluded positions must never contribute */
+                if (j!=265 && j!=275 && j!=294 && j!=295) {
+                    seed = 1664525 * seed + 1013904223;
+                    hit = (seed >> 8) % remaining < left;
+                    left -= hit;
+                    --remaining;
+                }
+                values[row*1024+j] = hit;
+            }
+            if (left || remaining) die(19);
+        }
+        for (u32 r=0; r<8; ++r) measure(0, 10*i+r, 8192, targets[i]);
+    }
+#else
     const u32 threshold[] = {0, 1, 8, 32, 128, 255, 256};
     for (u32 i=0; i<7; ++i) {
         u32 seed = 137, n = 0;
@@ -80,6 +106,7 @@ void run(void) {
         }
         for (u32 r=0; r<8; ++r) measure(0, 10*i+r, 8192, n);
     }
+#endif
     die(0);
 #elif defined(DISPATCH_BENCH)
     /* Odd keys 1..255 hit once, all other queries score one. */
