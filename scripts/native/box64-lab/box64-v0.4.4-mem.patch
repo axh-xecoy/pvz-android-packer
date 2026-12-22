@@ -1,0 +1,18 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1576,6 +1576,15 @@
+                     // Keep flag discovery and liveness analysis on the original path.
+                     // CMP Wn, #imm12 sets NZCV without materializing the constant.
+                     // Fall back if any x86 flag needs software or deferred evaluation.
++                    // GETED has already loaded the memory operand. Use the ARM64
++                    // immediate form without merging or reordering any guest loads.
++                    if (!MODREG && rex.is32bits && !rex.w && i64 > 0 && i64 <= 4095
++                            && dyn->insts[ninst].x64.gen_flags == X_ZF
++                            && (dyn->insts[ninst].need_nat_flags & NF_EQ)) {
++                        SET_DFNONE();
++                        CMPSw_U12(ed, i64);
++                        break;
++                    }
+                     if (MODREG && !rex.w && i64 > 0 && i64 <= 4095) {
+                         const unsigned flags = dyn->insts[ninst].x64.gen_flags;
+                         const unsigned native = dyn->insts[ninst].need_nat_flags;

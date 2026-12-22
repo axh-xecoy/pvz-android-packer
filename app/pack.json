@@ -1,9 +1,7 @@
 {
   "name": "经典杂交版",
   "id": "com.xecoy.pvzhe",
-  "packId": "pvzhe-classic",
   "version": "3.20.1",
-  "versionCode": 6040011,
-  "exe": "D:/PvZ/PlantsVsZombies.exe",
-  "preset": "pvz-classic"
+  "versionCode": 6040018,
+  "exe": "D:/PvZ/PlantsVsZombies.exe"
 }

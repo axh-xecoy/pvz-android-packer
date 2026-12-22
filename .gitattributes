@@ -1,5 +1,9 @@
 # Keep the Android wrapper executable by POSIX shells and runtime inputs byte-exact.
 winlator/gradlew text eol=lf
+scripts/native/wine-lab/peer.sh text eol=lf
+scripts/native/box64-lab/*.patch text eol=lf
+scripts/native/box64-lab/prebuilt/BOX64-LICENSE.txt text eol=lf
+scripts/native/box64-lab/prebuilt/*.xz -text
 winlator/app/src/main/assets/** -text
 winlator/app/src/main/jniLibs/** -text
 *.exe -text

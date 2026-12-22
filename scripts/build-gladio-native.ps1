@@ -8,9 +8,16 @@ param(
     [string]$Ndk = '',
     [string]$Output = '',
     [string]$ClassicArchive = '',
-    [switch]$Portable
+    [switch]$Portable,
+    [switch]$PacketMode,
+    [switch]$LabPbuffer,
+    [switch]$LabLowMap,
+    [switch]$LabSwapTiming
 )
 $ErrorActionPreference = 'Stop'
+if (($LabPbuffer -or $LabLowMap -or $LabSwapTiming) -and (!$Portable -or !$Output -or $ClassicArchive)) {
+    throw 'Experimental ARM64 Wine builds require -Portable and an explicit -Output, without -ClassicArchive.'
+}
 if ($ClassicArchive -and $Portable) { throw 'The classic archive needs the relocatable Winlator prefix.' }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Ndk) {
@@ -33,6 +40,10 @@ $flags = @('--target=aarch64-linux-gnu', '-fuse-ld=lld', '-O2', '-g', '-fno-omit
     '-isystem', "$sysroot\usr\aarch64-linux-gnu\include", '-isystem', "$sysroot\usr\include",
     '-I', "$source\include", '-Wl,-soname,libGL.so',
     '-o', $Output)
+if ($PacketMode) { $flags += '-DPVZ_PACKET_MODE' }
+if ($LabPbuffer) { $flags += '-DGLADIO_LAB_PBUFFER' }
+if ($LabLowMap) { $flags += '-DGLADIO_LAB_LOW_MAP' }
+if ($LabSwapTiming) { $flags += '-DGLADIO_LAB_SWAP_TIMING' }
 if ($Portable) {
     $flags += @('-DWINLATOR_REQUIRE_SOCKET_ENV', '-Wl,-rpath,$ORIGIN')
 }

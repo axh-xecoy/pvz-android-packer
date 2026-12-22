@@ -1,0 +1,51 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1465,6 +1465,48 @@
+                                                  | ((native & NF_VF) ? X_OF : 0);
+                         if (flags && !(flags & ~supported)) {
+                             SET_DFNONE();
++                            /* Diagnostic: an unsigned miss outside the whole interval
++                             * cannot match any of the consecutive CMP/JZ tests.
++                             * Only cross plain native comparisons and branches. The
++                             * target is a further CMP which replaces all flags. */
++                            if (rex.is32bits && opcode == 0x81 && !BOX64ENV(dynarec_test)
++                                    && flags == X_ZF && ninst + 8 < dyn->size) {
++                                int end = ninst;
++                                uint32_t low = i64, high = i64;
++                                while (end + 2 < dyn->size && end < ninst + 16) {
++                                    instruction_x64_t *c = &dyn->insts[end].x64;
++                                    instruction_x64_t *j = &dyn->insts[end+1].x64;
++                                    instruction_x64_t *t = &dyn->insts[end+2].x64;
++                                    const uint8_t *p = (const uint8_t *)c->addr;
++                                    if (c->size != 6 || *p != 0x81 || p[1] != nextop ||
++                                            c->gen_flags != X_ZF || !(dyn->insts[end].need_nat_flags & NF_EQ)
++                                            || j->addr != c->addr + 6 || j->size != 2 || p[6] != 0x74
++                                            || !j->jmp_cond || j->jmp_insts < 0 || j->barrier
++                                            || t->addr != c->addr + 8 || t->size != 6
++                                            || p[8] != 0x81 || p[9] != nextop || !t->alive
++                                            || dyn->insts[end+1].pred_sz != 1 || dyn->insts[end+2].pred_sz != 1)
++                                        break;
++                                    uint32_t k;
++                                    __builtin_memcpy(&k, p+2, sizeof(k));
++                                    if (!k || k > 4095) break;
++                                    if (low > k) low = k;
++                                    if (high < k) high = k;
++                                    end += 2;
++                                }
++                                if (end >= ninst + 8 && high-low <= 63) {
++#if STEP == 3
++                                    int plain = dyn->insts[ninst].size == 16;
++                                    for (int q = ninst+1; q < end; ++q)
++                                        plain &= dyn->insts[q].size == 4;
++                                    if (plain) {
++                                        SUBw_U12(x2, ed, low);
++                                        CMPSw_U12(x2, high-low);
++                                        Bcond(cHI, dyn->insts[end].address - dyn->native_size);
++                                    } else
++#endif
++                                    { NOP; NOP; NOP; }
++                                }
++                            }
+                             CMPSxw_U12(ed, i64);
+                             break;
+                         }

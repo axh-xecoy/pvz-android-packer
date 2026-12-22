@@ -18,6 +18,12 @@ typedef struct {int size, capacity, position; unsigned char *buffer;} ArrayBuffe
 static void ArrayBuffer_rewind(ArrayBuffer *data) { data->size=data->position=0; }
 static void gladioObserveFramebufferRequest(short code) { (void)code; }
 static int reads,writes;
+#define RING_STATUS_PACKET_MODE 256
+#define RING_STATUS_EXIT 2
+static unsigned flags_for_test, sleeps;
+static unsigned RingBuffer_size(RingBuffer *r) { return *r->tail - *r->head; }
+static bool RingBuffer_hasStatus(RingBuffer *r, unsigned flag) { return flags_for_test & flag; }
+static void usleep(unsigned n) { assert(n==100); ++sleeps; }
 static bool RingBuffer_write(RingBuffer *r,const void *data,uint32_t n) {
     writes++;
     if (n > r->bufferSize - (*r->tail - *r->head)) return false;
@@ -43,7 +49,11 @@ int main(void) {
         reads=writes=0;
         assert(gl_send(&r,321,src,n));
         bool contiguous=offset+HEADER_SIZE+n<=64;
+#ifdef PVZ_PACKET_MODE
+        assert(writes == (contiguous ? 0 : (n ? 2 : 1)));
+#else
         assert(writes == (n ? 2 : 1));
+#endif
         assert(tail-head==HEADER_SIZE+(unsigned)n);
         short code=0;
         assert(gl_recv(&r,&code,&a));
@@ -63,6 +73,11 @@ int main(void) {
     short code=5;
     assert(RingBuffer_write(&r,&code,2) && RingBuffer_write(&r,&length,4));
     assert(!gl_recv(&r,NULL,&a) && head==tail);
+    assert(!sleeps);
+    flags_for_test=RING_STATUS_PACKET_MODE;
+    assert(!gl_recv(&r,NULL,&a) && sleeps==1);
+    flags_for_test|=RING_STATUS_EXIT;
+    assert(!gl_recv(&r,NULL,&a) && sleeps==1);
 }
 """
 
@@ -70,15 +85,18 @@ int main(void) {
 def body(path, name):
     source = (ROOT / path).read_text(encoding="utf-8")
     start = source.index("static inline bool " + name + "(")
-    return source[start:source.index("\n}", start) + 2] + "\n"
+    helper = body(path, "gl_read_request") if name == "gl_recv" else ""
+    return helper + source[start:source.index("\n}", start) + 2] + "\n"
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "test.c"
-        exe = source.with_suffix(".exe")
         source.write_text(PRELUDE + body("gladio/include/gladio.h", "gl_send")
                           + body("winlator/app/src/main/cpp/gladiorenderer/include/gladio.h", "gl_recv")
                           + TEST, encoding="utf-8")
-        subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Werror", str(source), "-o", str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
+        for flags in ([], ["-DPVZ_PACKET_MODE"]):
+            # Windows may keep the previous executable mapped briefly after exit.
+            exe = source.with_name("packet.exe" if flags else "stream.exe")
+            subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Werror", *flags, str(source), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)

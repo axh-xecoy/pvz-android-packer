@@ -142,6 +142,45 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         sendEvent(windowB, Event.ENTER_WINDOW, new EnterNotify(detailB, xServer.windowManager.rootWindow, windowB, null, xB, yB, localPointB[0], localPointB[1], keyButMask, mode, sameScreenAndFocus));
     }
 
+    private void sendButton(Pointer.Button button, boolean pressed) {
+        int eventId = pressed ? Event.BUTTON_PRESS : Event.BUTTON_RELEASE;
+        GrabManager grab = xServer.grabManager;
+        Window grabWindow = grab.getWindow();
+        Window window = null;
+        if (grabWindow == null || grab.isOwnerEvents()) {
+            window = pointWindow.getAncestorWithEventId(eventId);
+            if (window != null && grabWindow != null && !window.hasEventListenerFor(eventId, grab.getClient()))
+                window = null;
+        }
+
+        // An explicit XGrabPointer can select buttons only in the grab mask.
+        // In that case there is no regular listener on the grab window.
+        Window target = window != null ? window : grabWindow;
+        if (target == null || !target.attributes.isEnabled()) return;
+        if (pressed && grabWindow == null) grab.activatePointerGrab(target);
+
+        // Pointer.setButton has already updated the state. X11 reports the
+        // button and modifier state immediately before this transition.
+        Bitmask state = getKeyButMask();
+        state.set(button.flag(), !pressed);
+        short x = xServer.pointer.getX();
+        short y = xServer.pointer.getY();
+        FullscreenTransformation transformation = target.getFullscreenTransformation();
+        if (transformation != null) {
+            short[] point = transformation.transformPointerCoords(x, y);
+            x = point[0];
+            y = point[1];
+        }
+
+        short[] local = target.rootPointToLocal(x, y);
+        Window child = target.isAncestorOf(pointWindow) ? pointWindow : null;
+        Window root = xServer.windowManager.rootWindow;
+        Event event = pressed
+                ? new ButtonPress(button.code(), root, target, child, x, y, local[0], local[1], state)
+                : new ButtonRelease(button.code(), root, target, child, x, y, local[0], local[1], state);
+        sendEvent(window, eventId, event);
+    }
+
     @Override
     public void onPointerButtonPress(Pointer.Button button) {
         if (xServer.isRelativeMouseMovement()) {
@@ -150,30 +189,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
             winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, true), 0, 0, wheelDelta);
         }
         else {
-            Window grabWindow = xServer.grabManager.getWindow();
-            if (grabWindow == null) {
-                grabWindow = pointWindow.getAncestorWithEventId(Event.BUTTON_PRESS);
-                if (grabWindow != null) xServer.grabManager.activatePointerGrab(grabWindow);
-            }
-
-            if (grabWindow != null && grabWindow.attributes.isEnabled()) {
-                Bitmask eventMask = createPointerEventMask();
-                eventMask.unset(button.flag());
-
-                short x = xServer.pointer.getX();
-                short y = xServer.pointer.getY();
-
-                FullscreenTransformation fullscreenTransformation = grabWindow.getFullscreenTransformation();
-                if (fullscreenTransformation != null) {
-                    short[] transformedPoint = fullscreenTransformation.transformPointerCoords(x, y);
-                    x = transformedPoint[0];
-                    y = transformedPoint[1];
-                }
-
-                short[] localPoint = grabWindow.rootPointToLocal(x, y);
-                Window child = grabWindow.isAncestorOf(pointWindow) ? pointWindow : null;
-                grabWindow.sendEvent(Event.BUTTON_PRESS, new ButtonPress(button.code(), xServer.windowManager.rootWindow, grabWindow, child, x, y, localPoint[0], localPoint[1], eventMask));
-            }
+            sendButton(button, true);
         }
     }
 
@@ -184,29 +200,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
             winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, false), 0, 0, 0);
         }
         else {
-            Bitmask eventMask = createPointerEventMask();
-            Window grabWindow = xServer.grabManager.getWindow();
-            Window window = grabWindow == null || xServer.grabManager.isOwnerEvents() ? pointWindow.getAncestorWithEventMask(eventMask) : null;
-
-            if (grabWindow != null || window != null) {
-                Window eventWindow = window != null ? window : grabWindow;
-
-                short x = xServer.pointer.getX();
-                short y = xServer.pointer.getY();
-
-                FullscreenTransformation fullscreenTransformation = eventWindow.getFullscreenTransformation();
-                if (fullscreenTransformation != null) {
-                    short[] transformedPoint = fullscreenTransformation.transformPointerCoords(x, y);
-                    x = transformedPoint[0];
-                    y = transformedPoint[1];
-                }
-
-                short[] localPoint = eventWindow.rootPointToLocal(x, y);
-                Window child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
-                ButtonRelease buttonRelease = new ButtonRelease(button.code(), xServer.windowManager.rootWindow, eventWindow, child, x, y, localPoint[0], localPoint[1], eventMask);
-                sendEvent(window, eventMask, buttonRelease);
-            }
-
+            sendButton(button, false);
             if (xServer.pointer.getButtonMask().isEmpty() && xServer.grabManager.isReleaseWithButtons()) {
                 xServer.grabManager.deactivatePointerGrab();
             }

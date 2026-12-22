@@ -1,0 +1,56 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -4159,6 +4159,10 @@
+                                 j64 = CALLRET_GETRET();
+                             else
+                                 j64 = (dyn->insts)?(GETMARK-(dyn->native_size)):0;
++#if STEP >= 2
++                        if (can_continue && rex.is32bits && BOX64DRENV(dynarec_callret) == 1 && ISSEP())
++                            j64 = GETMARK2 - dyn->native_size;
++#endif
+                         ADR_S20(x4, j64);
+                         MESSAGE(LOG_NONE, "\tCALLRET set return to +%di\n", j64>>2);
+                         STPx_S7_preindex(x4, x2, xSP, -16);
+@@ -4172,6 +4176,15 @@
+                         j64 = addr+i32;
+                     j64 = (uintptr_t)getAlternate((void*)j64);
+                     jump_to_next(dyn, j64, 0, ninst, rex.is32bits);
++#if STEP >= 2
++                    /* Keep the return at BLR+4. A direct branch skips the
++                     * owner pointer before the secondary entry. Only near
++                     * x86 calls with the unpatched CALLRET=1 path qualify. */
++                    if (can_continue && rex.is32bits && BOX64DRENV(dynarec_callret) == 1 && ISSEP()) {
++                        MARK2;
++                        B(4 + sizeof(void*));
++                    }
++#endif
+                     CALLRET_RET(can_continue);
+                     MARK;
+                     if (BOX64DRENV(dynarec_callret) && !can_continue) {
+@@ -4862,6 +4875,10 @@
+                                 j64 = CALLRET_GETRET();
+                             else
+                                 j64 = (dyn->insts)?(dyn->insts[ninst].epilog-(dyn->native_size)):0;
++#if STEP >= 2
++                            if (rex.is32bits && BOX64DRENV(dynarec_callret) == 1 && ISSEP())
++                                j64 = GETMARK2 - dyn->native_size;
++#endif
+                             ADR_S20(x4, j64);
+                             MESSAGE(LOG_NONE, "\tCALLRET set return to +%di\n", j64>>2);
+                         } else {
+@@ -4874,6 +4891,15 @@
+                     PUSH1z(xRIP);
+                     jump_to_next(dyn, 0, ed, ninst, rex.is32bits);
+                     int can_continue = (addr < (dyn->start + dyn->isize));
++#if STEP >= 2
++                    /* Keep the return at BLR+4. A direct branch skips the
++                     * owner pointer before the secondary entry. Only near
++                     * x86 calls with the unpatched CALLRET=1 path qualify. */
++                    if (can_continue && rex.is32bits && BOX64DRENV(dynarec_callret) == 1 && ISSEP()) {
++                        MARK2;
++                        B(4 + sizeof(void*));
++                    }
++#endif
+                     CALLRET_RET(can_continue);
+                     if (BOX64DRENV(dynarec_callret) && !can_continue) {
+                         // jumps out of current dynablock...

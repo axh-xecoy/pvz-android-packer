@@ -42,33 +42,18 @@ GLXContext glXCreateContextAttribsARB(Display* dpy, GLXFBConfig config, GLXConte
     ArrayBuffer_put(&requestData, direct);
     ArrayBuffer_putBytes(&requestData, NULL, 3);
     
-    int i = 0;
+    // glXCreateNewContext requests the server's defaults with a NULL list.
     int num_attribs = 0;
-    while (attrib_list[i]) {
-        num_attribs++;
-        i += 2;
-    }
+    while (attrib_list && attrib_list[2 * num_attribs]) num_attribs++;
     ArrayBuffer_putInt(&requestData, num_attribs);
-    
-    i = 0;
-    while (attrib_list[i]) {
-        ArrayBuffer_putInt(&requestData, attrib_list[i+0]);
-        ArrayBuffer_putInt(&requestData, attrib_list[i+1]);
-        i += 2;
-    }
-    
-    if (!glx_send(serverFd, GLX_OPCODE_CREATE_CONTEXT_ATTRIBS_ARB, requestData.buffer, requestData.size)) {
-        GLX_CALL_UNLOCK();
-        return NULL;
-    }
-    
+    if (num_attribs) ArrayBuffer_putBytes(&requestData, attrib_list, 2 * num_attribs * sizeof(int));
+
     ArrayBuffer replyData = {0};
-    if (!glx_recv(serverFd, &replyData)) {
-        GLX_CALL_UNLOCK();
-        return NULL;
-    }
-    
-    GLXContext context = createGLXContext(dpy, contextId, share_context);
+    bool success = glx_send(serverFd, GLX_OPCODE_CREATE_CONTEXT_ATTRIBS_ARB, requestData.buffer, requestData.size)
+            && glx_recv(serverFd, &replyData);
+    ArrayBuffer_free(&requestData);
+    ArrayBuffer_free(&replyData);
+    GLXContext context = success ? createGLXContext(dpy, contextId, share_context) : NULL;
     GLX_CALL_UNLOCK();
     return context;
 }
@@ -85,18 +70,12 @@ GLXContext glXCreateContext(Display* dpy, XVisualInfo* vis, GLXContext shareList
     ArrayBuffer_putInt(&requestData, shareList ? shareList->id : 0);
     ArrayBuffer_put(&requestData, direct);
 
-    if (!glx_send(serverFd, GLX_OPCODE_CREATE_CONTEXT, requestData.buffer, requestData.size)) {
-        GLX_CALL_UNLOCK();
-        return NULL;
-    }
-    
     ArrayBuffer replyData = {0};
-    if (!glx_recv(serverFd, &replyData)) {
-        GLX_CALL_UNLOCK();
-        return NULL;
-    }    
-
-    GLXContext context = createGLXContext(dpy, contextId, shareList);
+    bool success = glx_send(serverFd, GLX_OPCODE_CREATE_CONTEXT, requestData.buffer, requestData.size)
+            && glx_recv(serverFd, &replyData);
+    ArrayBuffer_free(&requestData);
+    ArrayBuffer_free(&replyData);
+    GLXContext context = success ? createGLXContext(dpy, contextId, shareList) : NULL;
     GLX_CALL_UNLOCK();
     return context;
 }
@@ -111,8 +90,23 @@ GLXContext glXCreateNewContext(Display* dpy, GLXFBConfig config, int render_type
 }
 
 GLXPbuffer glXCreatePbuffer(Display* dpy, GLXFBConfig config, const int* attrib_list) {
+#ifdef GLADIO_LAB_PBUFFER
+    // Winlator addresses drawables by X window ID. Keep this backing window unmapped.
+    int width = 0, height = 0;
+    if (!dpy || !config || !attrib_list) return 0;
+    for (const int *p = attrib_list; p[0]; p += 2) {
+        if (p[0] == GLX_PBUFFER_WIDTH) width = p[1];
+        if (p[0] == GLX_PBUFFER_HEIGHT) height = p[1];
+    }
+    if (width <= 0 || height <= 0 || width > 32767 || height > 32767) return 0;
+    Window win = XCreateSimpleWindow(dpy, DefaultRootWindow(dpy), 0, 0, width, height, 0, 0, 0);
+    XSync(dpy, False);
+    fprintf(stderr, "gladio lab: pbuffer %lu %dx%d\n", win, width, height);
+    return win;
+#else
     println(MSG_DEBUG_UNIMPLEMENTED_GLXCALL, "glXCreatePbuffer");
     return 0;
+#endif
 }
 
 GLXPixmap glXCreatePixmap(Display* dpy, GLXFBConfig config, Pixmap pixmap, const int* attrib_list) {
@@ -139,7 +133,15 @@ void glXDestroyGLXPixmap(Display* dpy, GLXPixmap pixmap) {
 }
 
 void glXDestroyPbuffer(Display* dpy, GLXPbuffer pbuf) {
+#ifdef GLADIO_LAB_PBUFFER
+    if (pbuf) {
+        glXDestroyWindow(dpy, pbuf);
+        XDestroyWindow(dpy, pbuf);
+        XFlush(dpy);
+    }
+#else
     println(MSG_DEBUG_UNIMPLEMENTED_GLXCALL, "glXDestroyPbuffer");
+#endif
 }
 
 void glXDestroyPixmap(Display* dpy, GLXPixmap pixmap) {
@@ -203,6 +205,7 @@ GLXFBConfig* glXGetFBConfigs(Display* dpy, int screen, int* nelements) {
     
     ArrayBuffer replyData = {0};
     if (!glx_recv(serverFd, &replyData)) {
+        ArrayBuffer_free(&replyData);
         GLX_CALL_UNLOCK();
         return NULL;
     }
@@ -224,6 +227,7 @@ GLXFBConfig* glXGetFBConfigs(Display* dpy, int screen, int* nelements) {
         }        
     }
 
+    ArrayBuffer_free(&replyData);
     GLX_CALL_UNLOCK();
     return fbConfigs;
 }
@@ -302,27 +306,25 @@ Bool glXMakeContextCurrent(Display* dpy, GLXDrawable draw, GLXDrawable read, GLX
 
 Bool glXMakeCurrent(Display* dpy, GLXDrawable drawable, GLXContext ctx) {
     GLX_CALL_LOCK();
-    if (ctx) {
-        ctx->drawable = drawable;
-        createGLContextForCallingThread();
-        if (currentGLContext) {
-            currentGLContext->glxContext = ctx;
-            currentGLContext->clientState = &ctx->clientState;
-        }
-    }
-    else {
+    if (!ctx) {
         destroyGLContextForCallingThread();
         GLX_CALL_UNLOCK();
-        return true;
+        return currentGLContext == NULL;
     }
 
-    ArrayBuffer requestData = {0};
-    ArrayBuffer_putInt(&requestData, (int)drawable);
-    ArrayBuffer_putInt(&requestData, ctx->id);
-    GL_SEND_CHECKED(REQUEST_CODE_SET_CURRENT_RENDER_WINDOW, requestData.buffer, requestData.size, GL_RETURN);
-    GL_RECV_CHECKED(GL_RETURN);
+    createGLContextForCallingThread();
+    // GL_*_CHECKED releases a nested GL lock. This path owns the GLX mutex directly.
+    int request[] = {(int)drawable, ctx->id};
+    bool success = currentGLContext &&
+            gl_send(currentGLContext->serverRing, REQUEST_CODE_SET_CURRENT_RENDER_WINDOW, request, sizeof(request)) &&
+            gl_recv(currentGLContext->clientRing, NULL, &inputBuffer);
+    if (success) {
+        ctx->drawable = drawable;
+        currentGLContext->glxContext = ctx;
+        currentGLContext->clientState = &ctx->clientState;
+    }
     GLX_CALL_UNLOCK();
-    return true;
+    return success;
 }
 
 int glXQueryContext(Display* dpy, GLXContext ctx, int attribute, int* value) {
@@ -354,6 +356,7 @@ const char* glXQueryExtensionsString(Display* dpy, int screen) {
     
     ArrayBuffer replyData = {0};
     if (!glx_recv(serverFd, &replyData)) {
+        ArrayBuffer_free(&replyData);
         GLX_CALL_UNLOCK();
         return false;
     }
@@ -364,6 +367,7 @@ const char* glXQueryExtensionsString(Display* dpy, int screen) {
     
     char* string = ArrayBuffer_getBytes(&replyData, length);
     char* result = putCachedString(GLX_EXTENSIONS, string, length);
+    ArrayBuffer_free(&replyData);
     GLX_CALL_UNLOCK();
     return result;
 }
@@ -376,17 +380,15 @@ const char* glXQueryServerString(Display* dpy, int screen, int name) {
         return cachedString;
     }
     
-    ArrayBuffer requestData = {0};
-    ArrayBuffer_putInt(&requestData, screen);
-    ArrayBuffer_putInt(&requestData, name);
-    
-    if (!glx_send(serverFd, GLX_OPCODE_QUERY_SERVER_STRING, requestData.buffer, requestData.size)) {
+    int request[] = {screen, name};
+    if (!glx_send(serverFd, GLX_OPCODE_QUERY_SERVER_STRING, request, sizeof(request))) {
         GLX_CALL_UNLOCK();
         return false;
     }
     
     ArrayBuffer replyData = {0};
     if (!glx_recv(serverFd, &replyData)) {
+        ArrayBuffer_free(&replyData);
         GLX_CALL_UNLOCK();
         return false;
     }
@@ -397,29 +399,29 @@ const char* glXQueryServerString(Display* dpy, int screen, int name) {
     
     char* string = ArrayBuffer_getBytes(&replyData, length);
     char* result = putCachedString(name, string, length);
+    ArrayBuffer_free(&replyData);
     GLX_CALL_UNLOCK();
     return result;
 }
 
 Bool glXQueryVersion(Display* dpy, int* maj, int* min) {
     GLX_CALL_LOCK();
-    ArrayBuffer requestData = {0};
-    ArrayBuffer_putInt(&requestData, *maj);
-    ArrayBuffer_putInt(&requestData, *min);
-    
-    if (!glx_send(serverFd, GLX_OPCODE_QUERY_VERSION, requestData.buffer, requestData.size)) {
+    int request[] = {1, 4};
+    if (!glx_send(serverFd, GLX_OPCODE_QUERY_VERSION, request, sizeof(request))) {
         GLX_CALL_UNLOCK();
         return false;
     }
     
     ArrayBuffer replyData = {0};
     if (!glx_recv(serverFd, &replyData)) {
+        ArrayBuffer_free(&replyData);
         GLX_CALL_UNLOCK();
         return false;
     }
     
     *maj = ArrayBuffer_getInt(&replyData);
     *min = ArrayBuffer_getInt(&replyData);
+    ArrayBuffer_free(&replyData);
     GLX_CALL_UNLOCK();
     return true;
 }
@@ -434,6 +436,16 @@ void glXSwapBuffers(Display* dpy, GLXDrawable drawable) {
     GL_SEND_CHECKED(REQUEST_CODE_SWAP_DISPLAY_BUFFERS, &drawableId, sizeof(int));
     GL_RECV_CHECKED();
     GL_CALL_UNLOCK();
+#ifdef GLADIO_LAB_SWAP_TIMING
+    static thread_local unsigned swaps;
+    if ((++swaps & 15u) == 0) {
+        struct timespec wall, cpu;
+        if (!clock_gettime(CLOCK_MONOTONIC, &wall) && !clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu))
+            fprintf(stderr, "GLAB %d %d %u %lld %lld\n", getpid(), currentThreadId(), swaps,
+                    (long long)wall.tv_sec * 1000000000 + wall.tv_nsec,
+                    (long long)cpu.tv_sec * 1000000000 + cpu.tv_nsec);
+    }
+#endif
 }
 
 void glXUseXFont(Font font, int first, int count, int list) {

@@ -53,7 +53,9 @@ final class PackagedPayload {
     final boolean presentFlipInvert;
     final boolean autoPresentFlip;
     final boolean classicTuning;
-    final boolean textInput, wasd, fps;
+    final boolean optimizedClassic, glesScene, cmpBox64;
+    private final Entry cmpBinary;
+    final String controlsJson;
     private final String manifestSha256;
     private final List<Entry> files;
     private final List<Entry> initialFiles = new ArrayList<>();
@@ -100,12 +102,16 @@ final class PackagedPayload {
 
         JSONObject runtime = manifest.has("runtime") ? manifest.getJSONObject("runtime") : new JSONObject();
         String tuning = runtime.has("tuning") ? string(runtime, "tuning") : "default";
-        classicTuning = "pvz-classic".equals(tuning);
+        cmpBox64 = runtime.has("box64");
+        String box64 = cmpBox64 ? string(runtime, "box64") : null;
+        require(cmpBox64 == runtime.has("box64Binary") &&
+                (!cmpBox64 || "cmp".equals(box64) || "scan".equals(box64)), "非法 Box64 运行库配置");
+        cmpBinary = cmpBox64 ? new Entry("box64", fingerprint(runtime.getJSONObject("box64Binary"))) : null;
+        glesScene = "pvz-classic-gles".equals(tuning);
+        optimizedClassic = glesScene || "pvz-classic-optimized".equals(tuning) || "pvz-classic-renderer".equals(tuning);
+        classicTuning = optimizedClassic || "pvz-classic".equals(tuning);
         require(classicTuning || "default".equals(tuning), "非法 runtime.tuning");
-        JSONObject controls = manifest.has("controls") ? manifest.getJSONObject("controls") : new JSONObject();
-        textInput = control(controls, "textInput", true);
-        wasd = control(controls, "wasd", false);
-        fps = control(controls, "fps", true);
+        controlsJson = manifest.has("controls") ? manifest.getJSONObject("controls").toString() : null;
         require(!runtime.has("profile") || "wined3d-gladio".equals(string(runtime, "profile")),
                 "不支持的 runtime.profile");
         Object flip = runtime.opt("presentFlipInvert");
@@ -256,6 +262,17 @@ final class PackagedPayload {
     File preparePrivateRoot(Context context) throws IOException {
         File filesDir = context.getFilesDir().getCanonicalFile();
         Paths paths = new Paths();
+        if (cmpBinary != null) {
+            // Keep the stock runtime intact for upgrades that turn the option off.
+            File dir = paths.directory(filesDir, GameProfile.CMP_DIRECTORY, true);
+            File binary = paths.child(dir, "box64");
+            int kind = type(binary);
+            require(kind == 0 || kind == OsConstants.S_IFREG, "Box64 目标路径无效");
+            if (kind == 0 || !cmpBinary.expected.matchesFile(binary)) {
+                install(context.getAssets(), cmpBinary, binary, null, kind != 0);
+            }
+            require(binary.canExecute() || binary.setExecutable(true, true), "无法设置 Box64 执行权限");
+        }
         File packs = paths.directory(filesDir, ASSET_DIR, true);
         File pack = paths.directory(packs, packId, true);
         return paths.directory(pack, "D", true);
@@ -652,13 +669,6 @@ final class PackagedPayload {
         long size = integer(obj, "size");
         require(hash.matches("[0-9a-fA-F]{64}") && size >= 0, "非法载荷 SHA-256 或文件大小");
         return new Fingerprint(size, hash.toLowerCase(Locale.ROOT));
-    }
-
-    private static boolean control(JSONObject controls, String key, boolean fallback) throws JSONException, IOException {
-        if (!controls.has(key)) return fallback;
-        Object value = controls.get(key);
-        require(value instanceof Boolean, "controls." + key + " 必须是布尔值");
-        return (Boolean) value;
     }
 
     private static String string(JSONObject obj, String key) throws JSONException, IOException {

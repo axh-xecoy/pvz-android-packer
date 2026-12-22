@@ -121,6 +121,24 @@ extern void gladioObserveFramebufferRequest(short requestCode);
 static inline bool gl_send(RingBuffer* ring, short requestCode, void* data, int size) {
 #ifndef GL_SERVER
     gladioObserveFramebufferRequest(requestCode);
+#ifdef PVZ_PACKET_MODE
+    /* The consumer still accepts split and wrapped packets. Publish a complete
+       small packet with a single release only when it fits without waiting. */
+    if ((unsigned)size <= 65536u) {
+        uint32_t tail = atomic_load_explicit(ring->tail, memory_order_relaxed);
+        uint32_t used = tail - atomic_load_explicit(ring->head, memory_order_acquire);
+        uint32_t offset = tail & (ring->bufferSize - 1);
+        uint32_t total = HEADER_SIZE + (uint32_t)size;
+        if (total <= ring->bufferSize - offset && used <= ring->bufferSize - total) {
+            char* dst = (char*)ring->buffer + offset;
+            memcpy(dst, &requestCode, sizeof(requestCode));
+            memcpy(dst + 2, &size, sizeof(size));
+            if (size) memcpy(dst + HEADER_SIZE, data, size);
+            atomic_store_explicit(ring->tail, tail + total, memory_order_release);
+            return true;
+        }
+    }
+#endif
 #endif
     char header[HEADER_SIZE];
     *(short*)(header + 0) = requestCode;

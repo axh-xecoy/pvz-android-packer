@@ -6,14 +6,18 @@
 
 | 文件或目录 | 用途 |
 | --- | --- |
-| [app/pack.json](app/pack.json) | 应用名称、安装 ID、版本、游戏入口和性能预设 |
+| [app/pack.json](app/pack.json) | 应用名称、安装 ID、版本和游戏入口 |
 | `app/icon.ico` | 可选应用图标。缺少时提取游戏 EXE 图标，再无可用图标时使用默认图标 |
 | `app/game/` | 游戏本体，直接放入 `PlantsVsZombies.exe`、`main.pak`、DLL 和字体 |
 | `app/overlay/` | 仅首次初始化时覆盖 Wine C 盘 |
 | [app/registry.json](app/registry.json) | 仅首次初始化时预填注册表，无预填时写 `[]` |
-| [app/controls.json](app/controls.json) | 控制文字输入、WASD 和帧率显示 |
+| [app/controls.json](app/controls.json) | 开关帧率、WASD 面板和切换按钮、输入法、虚拟键盘 |
 
-**覆盖升级时**保持安装 ID、签名和 `packId` 不变。程序保留原有 C 盘数据和注册表，完整替换游戏目录，并使用新版控件。请把存档放在 C 盘，游戏目录内的本地文件会在升级时清除。
+打包器自动识别已验证的经典杂交版 3.20.1 原始 EXE，选择 [Gladio 直接渲染](docs/48-gles-scene.md) 和 [Box64 扫描优化](docs/59-dual-scan.md)，保留原始 EXE。其他游戏默认使用通用配置。具体条件及手动覆盖见[打包指南](docs/15-packager-quickstart.md)。
+
+[controls.json](app/controls.json) 只需填写五个布尔开关。左上角显示帧率，右上角依次显示「键盘」「输入法」「WASD」。「键盘」直接向游戏发送按键，「输入法」用于输入文字。右下角方向键默认显示。希望初始隐藏并保留切换按钮时，将 `wasd` 改为 `false`，保留 `wasdSwitch` 为 `true`。打包版不提供 Winlator 侧栏，游戏结束后直接退出应用。
+
+**覆盖升级时**保持安装 ID 和签名不变。默认容器标识为 `default`，不同安装 ID 的应用各自使用私有目录。旧测试容器 `pvzhe-classic` 不迁移，切换时会重新初始化。后续升级时，程序保留原有 C 盘数据和注册表，完整替换游戏目录，并使用新版控件。请把存档放在 C 盘，游戏目录内的本地文件会在升级时清除。
 
 ## 快速打包
 

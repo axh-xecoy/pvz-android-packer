@@ -4,6 +4,41 @@
 #include "gladio.h"
 #include "gl_context.h"
 
+#ifdef GLADIO_LAB_LOW_MAP
+#include <dlfcn.h>
+// Lab only: the Unix side of ARM64 Wine exports these two native calls.
+static int (*wineAlloc)(void *, void **, uintptr_t, size_t *, unsigned, unsigned);
+static int (*wineFree)(void *, void **, size_t *, unsigned);
+static void releaseWineMapping(void *addr) {
+    size_t size = 0;
+    int ret = wineFree((void *)-1, &addr, &size, 0x8000 /* MEM_RELEASE */);
+    if (ret) fprintf(stderr, "gladio lab: free status %x\n", ret);
+}
+
+static void *mapWineBuffer(int fd, int size) {
+    if (size <= 0 || sysconf(_SC_PAGESIZE) != 4096) return MAP_FAILED;
+    if (!wineAlloc || !wineFree) {
+        void *lib = dlopen("ntdll.so", RTLD_NOLOAD | RTLD_NOW);
+        if (!lib) return MAP_FAILED;
+        wineAlloc = dlsym(lib, "NtAllocateVirtualMemory");
+        wineFree = dlsym(lib, "NtFreeVirtualMemory");
+        dlclose(lib);
+        if (!wineAlloc || !wineFree) return MAP_FAILED;
+    }
+    size_t reserved = size;
+    void *base = NULL;
+    int status = wineAlloc((void *)-1, &base, 0x7fffffff, &reserved, 0x3000, 4);
+    if (status) return MAP_FAILED;
+    // Replace only the pages we just reserved, never an arbitrary guest address.
+    size_t rounded = ((size_t)size + 4095) & ~(size_t)4095;
+    if (base && reserved == rounded && (uintptr_t)base <= 0x80000000UL - rounded &&
+        mmap(base, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) != MAP_FAILED)
+        return base;
+    releaseWineMapping(base);
+    return MAP_FAILED;
+}
+#endif
+
 extern void getRangeIndices(const void* indices, GLsizei count, GLenum indexType, GLint basevertex, GLuint* range);
 extern void gladioFlushMappedBufferRangeAbsolute(GLenum target, GLintptr offset, GLsizeiptr length);
 
@@ -36,7 +71,11 @@ GLenum GLBuffer_getType(GLuint id) {
 
 static void unmapBuffer(GLBuffer* buffer) {
     if (buffer->mappedData) {
-        munmap(buffer->mappedData, buffer->size);
+#ifdef GLADIO_LAB_LOW_MAP
+        if (buffer->wineAllocation) releaseWineMapping(buffer->mappedData);
+        else
+#endif
+            munmap(buffer->mappedData, buffer->size);
         buffer->mappedData = NULL;
         buffer->size = 0;
     }
@@ -45,11 +84,16 @@ static void unmapBuffer(GLBuffer* buffer) {
 bool GLBuffer_mapMemory(GLBuffer* buffer, int fd, int size) {
     unmapBuffer(buffer);
     
-    void* mappedData = mmap(NULL, size, PROT_WRITE | PROT_READ, MAP_SHARED, fd, 0);
+    void *mappedData = MAP_FAILED;
+#ifdef GLADIO_LAB_LOW_MAP
+    mappedData = mapWineBuffer(fd, size);
+    buffer->wineAllocation = mappedData != MAP_FAILED;
+#endif
+    if (mappedData == MAP_FAILED)
+        mappedData = mmap(NULL, size, PROT_WRITE | PROT_READ, MAP_SHARED, fd, 0);
+    CLOSEFD(fd);
     if (mappedData == MAP_FAILED) return false;
     memset(mappedData, 0, size);
-
-    CLOSEFD(fd);
     buffer->mappedData = mappedData;
     buffer->size = size;
     return true;

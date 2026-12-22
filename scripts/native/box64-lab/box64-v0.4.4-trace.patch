@@ -1,0 +1,79 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1582,6 +1582,76 @@
+                             && dyn->insts[ninst].x64.gen_flags == X_ZF
+                             && (dyn->insts[ninst].need_nat_flags & NF_EQ)) {
+                         SET_DFNONE();
++                        /* Linearize repeated CMP [base+disp],imm / JNE next-case.
++                         * Emit the original loads in order, exiting on the first hit
++                         * through its original JNE. Only simple local branches qualify. */
++                        if (!BOX64ENV(dynarec_test) && !BOX64ENV(dynarec_strongmem)
++                                && dyn->insts[ninst].pass2choice >= 0 && ed == x1
++                                && ((nextop & 0xf8) == 0x38 || (nextop & 0xf8) == 0xb8)
++                                && (nextop & 7) != 4 && nextop != 0x3d) {
++                            int path[12], key[12], count = 0, cur = ninst;
++                            const int disp = (nextop & 0x80) ? 4 : 0;
++                            const uint8_t *start = (const uint8_t *)dyn->insts[ninst].x64.addr;
++                            uint32_t off = 0;
++                            if (disp && dyn->insts[ninst].x64.size >= 7)
++                                __builtin_memcpy(&off, start+2, 4);
++                            while (count < 12 && cur+1 < dyn->size && off <= 16380 && !(off & 3)) {
++                                instruction_x64_t *c = &dyn->insts[cur].x64;
++                                instruction_x64_t *j = &dyn->insts[cur+1].x64;
++                                int target = j->jmp_insts;
++                                if (target <= cur+1 || target >= dyn->size || !j->jmp_cond
++                                        || j->barrier || !j->alive || !c->alive || c->barrier
++                                        || c->gen_flags != X_ZF || !(dyn->insts[cur].need_nat_flags & NF_EQ)
++                                        || j->addr != c->addr+c->size || dyn->insts[cur+1].pred_sz != 1
++                                        || dyn->insts[target].wfe || !dyn->insts[target].x64.alive
++                                        || dyn->insts[target].x64.need_before
++                                        || dyn->insts[target].x64.addr <= j->addr)
++                                    break;
++                                const uint8_t *p = (const uint8_t *)c->addr;
++                                const uint8_t *b = (const uint8_t *)j->addr;
++                                if (!((j->size == 2 && b[0] == 0x75)
++                                        || (j->size == 6 && b[0] == 0x0f && b[1] == 0x85)))
++                                    break;
++                                int k;
++                                if (c->size == 3+disp && p[0] == 0x83)
++                                    k = (int8_t)p[2+disp];
++                                else if (c->size == 6+disp && p[0] == 0x81)
++                                    __builtin_memcpy(&k, p+2+disp, 4);
++                                else break;
++                                if (p[1] != nextop || (disp && __builtin_memcmp(p+2,start+2,4))
++                                        || k <= 0 || k > 4095) break;
++                                key[count] = k;
++                                path[count++] = cur;
++                                cur = target;
++                            }
++#if STEP == 2
++                            if (count >= 5) {
++                                dyn->insts[ninst].pass2choice = count;
++                                for (int q = 1; q < count; ++q)
++                                    dyn->insts[path[q]].pass2choice = -1;
++                                for (int q = 0; q < count*3; ++q) { NOP; }
++                            }
++#else
++                            int reserved = dyn->insts[ninst].pass2choice;
++                            if (reserved > 0) {
++                                int plain = count == reserved && dyn->insts[ninst].size == (count*3+2)*4
++                                    && dyn->insts[cur].address - dyn->native_size < 1048576;
++                                for (int q = 0; q < count; ++q)
++                                    plain &= (!q || dyn->insts[path[q]].size == 8)
++                                        && dyn->insts[path[q]+1].size == 4;
++                                if (plain) {
++                                    for (int q = 0; q < count; ++q) {
++                                        if (q) { LDRw_U12(x1, TO_NAT(nextop & 7), off); }
++                                        CMPSw_U12(x1, key[q]);
++                                        Bcond(cEQ, dyn->insts[path[q]+1].address - dyn->native_size);
++                                    }
++                                    B(dyn->insts[cur].address - dyn->native_size);
++                                } else {
++                                    for (int q = 0; q < reserved*3; ++q) { NOP; }
++                                }
++                            }
++#endif
++                        }
+                         CMPSw_U12(ed, i64);
+                         break;
+                     }

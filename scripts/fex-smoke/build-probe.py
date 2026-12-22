@@ -18,6 +18,7 @@ def main():
     p.add_argument("--mingw-include", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument('--packager-probe', action='store_true')
+    p.add_argument('--flip', action='store_true', help='Use an exclusive 1080x600 flip chain in the test container')
     a = p.parse_args()
 
     def run(tool, *args):
@@ -36,6 +37,8 @@ def main():
             libs.append(lib)
         obj = path / "probe.o"
         defines = ['-DPACKAGER_PROBE'] if a.packager_probe else []
+        if a.flip:
+            defines.append('-DTEST_FLIP')
         run("clang", "--target=i686-w64-windows-gnu", "-isystem", a.mingw_include, "-O2", "-ffreestanding", "-fno-stack-protector", *defines, "-c", source, "-o", obj)
         a.output.parent.mkdir(parents=True, exist_ok=True)
         run("ld.lld", "-m", "i386pe", "--subsystem", "windows" if a.packager_probe else "console", "--entry", "_smoke_entry@0", "-o", a.output, obj, *libs)

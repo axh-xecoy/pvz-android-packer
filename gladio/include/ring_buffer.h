@@ -18,6 +18,7 @@ typedef struct RingBuffer {
 #define RING_STATUS_IDLE (1u<<0)
 #define RING_STATUS_EXIT (1u<<1)
 #define RING_STATUS_WAIT (1u<<2)
+#define RING_STATUS_PACKET_MODE (1u<<8)
 
 extern void RingBuffer_setHead(RingBuffer* ring, uint32_t head);
 extern uint32_t RingBuffer_getHead(RingBuffer* ring);

@@ -10,6 +10,7 @@ include_directories(../vortekrenderer/include)
 
 add_library(gladiorenderer SHARED
             src/main.c
+            src/scene_channel.c
             src/gl_context.c
             src/gl_renderer.c
             src/request_handler.c
@@ -25,6 +26,12 @@ add_library(gladiorenderer SHARED
             src/gl_vao.c
             src/gl_framebuffer.c)
 
+# Shared packet validation and GLES state handling, also used in desktop tests.
+set(PVZ_SCENE_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../scripts/native/ddraw-lab"
+    CACHE PATH "Path to the shared D3D7 scene headers")
+target_include_directories(gladiorenderer PRIVATE "${PVZ_SCENE_INCLUDE}")
+
+target_compile_definitions(gladiorenderer PRIVATE "$<$<CONFIG:Debug>:PVZ_SCENE_STATS>")
 target_link_libraries(gladiorenderer
                       winlator
                       log

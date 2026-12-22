@@ -26,6 +26,7 @@ import java.util.List;
  *   4. fallbackLadder[]                启动失败时逐级降档
  */
 public class GameProfile {
+    public static final String CMP_DIRECTORY = "box64-cmp";
 
     public static final String EXTERNAL_DIR_NAME = "PvZHE";
 
@@ -86,6 +87,7 @@ public class GameProfile {
             // the measured WineD3D, Box64 and Gladio environment above.
             force3DAcceleration = false;
             if (!payload.classicTuning) envVars = "WINEESYNC=1";
+            if (payload.optimizedClassic) envVars += " WINEDLLOVERRIDES=ddraw=n,b";
             winComponents = Container.DEFAULT_WINCOMPONENTS;
         }
     }

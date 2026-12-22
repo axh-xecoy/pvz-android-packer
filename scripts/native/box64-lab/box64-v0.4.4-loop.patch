@@ -1,0 +1,64 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1465,6 +1465,61 @@
+                                                  | ((native & NF_VF) ? X_OF : 0);
+                         if (flags && !(flags & ~supported)) {
+                             SET_DFNONE();
++                            /* Skip CMP/JE guards only where the final signed JLE is
++                             * known taken. An index below low (signed) cannot match;
++                             * the unsigned subtraction checks (high, limit]. Retain
++                             * the entire original path in the gap and on exit.
++                             * Reserve five instructions in pass 2; pass 3 requires
++                             * plain native branches and dead flags at re-entry. */
++                            if (rex.is32bits && opcode == 0x81 && !BOX64ENV(dynarec_test)
++                                    && flags == X_ZF && ninst + 8 < dyn->size) {
++                                int end = ninst;
++                                uint32_t low = i64, high = i64;
++                                while (end + 2 < dyn->size && end < ninst + 16) {
++                                    instruction_x64_t *c = &dyn->insts[end].x64;
++                                    instruction_x64_t *j = &dyn->insts[end+1].x64;
++                                    instruction_x64_t *t = &dyn->insts[end+2].x64;
++                                    const uint8_t *p = (const uint8_t *)c->addr;
++                                    if (c->size != 6 || *p != 0x81 || p[1] != nextop ||
++                                            c->gen_flags != X_ZF || !(dyn->insts[end].need_nat_flags & NF_EQ)
++                                            || j->addr != c->addr + 6 || j->size != 2 || p[6] != 0x74
++                                            || !j->jmp_cond || j->jmp_insts < 0 || j->barrier
++                                            || t->addr != c->addr + 8 || t->size != 6
++                                            || p[8] != 0x81 || p[9] != nextop || !t->alive
++                                            || dyn->insts[end+1].pred_sz != 1 || dyn->insts[end+2].pred_sz != 1)
++                                        break;
++                                    uint32_t k;
++                                    __builtin_memcpy(&k, p+2, sizeof(k));
++                                    if (!k || k > 4095) break;
++                                    if (low > k) low = k;
++                                    if (high < k) high = k;
++                                    end += 2;
++                                }
++                                if (end >= ninst + 8 && end + 1 < dyn->size && high < 4095) {
++                                    instruction_x64_t *j = &dyn->insts[end+1].x64;
++                                    int top = j->jmp_insts;
++                                    uint32_t limit;
++                                    __builtin_memcpy(&limit, (const void*)(dyn->insts[end].x64.addr+2), 4);
++                                    if (limit > high && limit <= 4095 && j->size == 2
++                                        && *(const uint8_t*)j->addr == 0x7e && j->jmp_cond
++                                        && top >= 0 && top < ninst && !dyn->insts[top].x64.need_before
++                                        && !dyn->insts[top].wfe && !j->barrier && !BOX64ENV(dynarec_strongmem)) {
++#if STEP == 3
++                                        int plain = dyn->insts[ninst].size == 24;
++                                        for (int q = ninst+1; q <= end+1; ++q)
++                                            plain &= dyn->insts[q].size == 4;
++                                        if (plain) {
++                                            CMPSw_U12(ed, low);
++                                            Bcond(cLT, dyn->insts[top].address - dyn->native_size);
++                                            SUBw_U12(x2, ed, high+1);
++                                            CMPSw_U12(x2, limit-high-1);
++                                            Bcond(cLS, dyn->insts[top].address - dyn->native_size);
++                                        } else
++#endif
++                                        { NOP; NOP; NOP; NOP; NOP; }
++                                    }
++                                }
++                            }
+                             CMPSxw_U12(ed, i64);
+                             break;
+                         }

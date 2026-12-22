@@ -9,7 +9,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -21,7 +20,6 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Spinner;
-import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -81,6 +79,7 @@ import com.winlator.winhandler.TaskManagerDialog;
 import com.winlator.winhandler.WinHandler;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xenvironment.RootFS;
+import com.winlator.xserver.extensions.GLXExtension;
 import com.winlator.xenvironment.XEnvironment;
 import com.winlator.xenvironment.components.ALSAServerComponent;
 import com.winlator.xenvironment.components.GuestProgramLauncherComponent;
@@ -112,7 +111,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private XServerView xServerView;
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
-    private com.pvzhe.hybrid.WasdPad wasdPad;
+    private com.pvzhe.hybrid.GameControls gameControls;
     private XEnvironment environment;
     private boolean packagedSession;
     private boolean waitingForWindow;
@@ -160,6 +159,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private XServer xServer;
     private InputControlsManager inputControlsManager;
     private RootFS rootFS;
+    private long sceneTicket;
     private FrameRating frameRating;
     private Runnable editInputControlsCallback;
     private Shortcut shortcut;
@@ -213,16 +213,19 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         AppUtils.hideSystemUI(this);
         AppUtils.keepScreenOn(this);
         setContentView(R.layout.xserver_display_activity);
-        ForegroundService.startSession(this);
-
         packagedSession = getIntent().hasExtra("packaged_exe_dos");
+        ForegroundService.startSession(this, packagedSession);
         preloaderDialog = new PreloaderDialog(this);
         preferences = PreferenceManager.getDefaultSharedPreferences(this);
         boolean useAndroidClipboardOnWine = preferences.getBoolean("use_android_clipboard_on_wine", false);
         clipboardManager = useAndroidClipboardOnWine ? (ClipboardManager)getSystemService(CLIPBOARD_SERVICE) : null;
 
         drawerLayout = findViewById(R.id.DrawerLayout);
-        drawerLayout.setOnApplyWindowInsetsListener((view, windowInsets) -> windowInsets.replaceSystemWindowInsets(0, 0, 0, 0));
+        drawerLayout.setOnApplyWindowInsetsListener((view, insets) -> {
+            // Keep the game edge-to-edge, but give the keyboard the original safe area.
+            if (gameControls != null) gameControls.onWindowInsets(insets);
+            return insets.replaceSystemWindowInsets(0, 0, 0, 0);
+        });
         drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
 
         NavigationView navigationView = findViewById(R.id.NavigationView);
@@ -231,7 +234,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
         Menu menu = navigationView.getMenu();
         menu.findItem(R.id.menu_item_logs).setVisible(enableLogs);
-        navigationView.setNavigationItemSelectedListener(this);
+        if (packagedSession) drawerLayout.removeView(navigationView);
+        else navigationView.setNavigationItemSelectedListener(this);
 
         rootFS = RootFS.find(this);
 
@@ -333,6 +337,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     xServerView.getRenderer().setCursorVisible(true);
                     runOnUiThread(() -> {
                         if (closing) return;
+                        if (packagedSession) com.pvzhe.hybrid.BootActivity.onGameWindowReady(XServerDisplayActivity.this);
                         closeStartupUi();
                         pauseGuestIfBackground();
                     });
@@ -404,7 +409,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (!hasFocus && wasdPad != null) wasdPad.releaseAll();
+        if (!hasFocus && gameControls != null) gameControls.releaseAll();
 
         if (hasFocus) {
             if (capturePointerOnExternalMouse && touchpadView != null) touchpadView.requestPointerCapture();
@@ -425,6 +430,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         scheduleStartupTimeout();
         if (environment != null) {
             xServerView.onResume();
+            xServerView.requestRender();
             environment.onResume();
         }
         ForegroundService.onResumeSession(this);
@@ -432,7 +438,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onPause() {
-        if (wasdPad != null) wasdPad.releaseAll();
+        if (gameControls != null) gameControls.releaseAll();
         ForegroundService.onPauseSession(this);
         resumed = false;
         startupHandler.removeCallbacks(startupTimeout);
@@ -458,17 +464,21 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        if (gameControls != null) gameControls.destroy();
         closing = true;
         closeStartupUi();
         com.pvzhe.hybrid.PerfLog.stop();
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
+        closeScene();
         ForegroundService.stopSession(this);
         super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
+        if (gameControls != null && gameControls.closeKeyboard()) return;
+        if (packagedSession) return;
         if (environment != null) {
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
                 drawerLayout.openDrawer(GravityCompat.START);
@@ -551,10 +561,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (closing || isFinishing()) return;
         closing = true;
         if (packagedSession) {
-            // BootActivity owns manual retry. Restarting the launcher here
-            // would silently spawn another Wine session, even in background.
             closeStartupUi();
-            finish();
+            finishAndRemoveTask();
             return;
         }
         winHandler.stop();
@@ -621,6 +629,34 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (containerDataChanged) container.saveData();
     }
 
+    private synchronized void closeScene() {
+        if (sceneTicket != 0) GLXExtension.closeScene(sceneTicket);
+        sceneTicket = 0;
+    }
+
+    private synchronized void prepareScene() {
+        if (closing || !packagedSession || !getIntent().getBooleanExtra("gles_scene", false)) return;
+        File path = null;
+        try {
+            // A launch can die before the DLL connects. The existing temporary
+            // directory cleanup covers that case without ever touching drive_c.
+            File tmp = rootFS.getTmpDir().getCanonicalFile();
+            File wineTmp = new File(rootFS.getRootDir(), RootFS.WINEPREFIX + "/dosdevices/z:/tmp");
+            if (!tmp.getPath().startsWith(getFilesDir().getCanonicalPath() + File.separator)
+                    || !wineTmp.getCanonicalFile().equals(tmp)) return;
+            path = File.createTempFile("pvz-gles-", ".tmp", tmp);
+            sceneTicket = GLXExtension.openScene(path.getPath());
+            if (sceneTicket != 0) {
+                envVars.put("PVZ_GL_CHANNEL", "Z:\\tmp\\" + path.getName());
+                return;
+            }
+        } catch (java.io.IOException | SecurityException ignored) {
+            // The Wine module can render without a shared channel.
+        }
+        if (path != null) path.delete();
+        logTime("GLES scene unavailable, using Wine atlas");
+    }
+
     private void setupXEnvironment() {
         String rootPath = rootFS.getRootDir().getPath();
         envVars.put("MESA_DEBUG", "silent");
@@ -635,6 +671,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         FileUtils.clear(rootFS.getTmpDir());
 
         GuestProgramLauncherComponent guestProgramLauncherComponent = new GuestProgramLauncherComponent();
+        guestProgramLauncherComponent.setCmpBox64(packagedSession && getIntent().getBooleanExtra("cmp_box64", false));
 
         if (container != null) {
             if (container.getHUDMode() == FrameRating.Mode.FULL.ordinal()) envVars.put("X11_WND_GPU_INFO", "1");
@@ -656,6 +693,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
         }
 
+        prepareScene();
         XEnvironment environment = new XEnvironment(this, rootFS);
         if (!packagedSession) this.environment = environment;
         environment.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
@@ -745,32 +783,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     /**
-     * 文字输入入口：半透明浮動「输入」按钮 → 弹出独立的输入面板 → 逐字注入游戏。
+     * 文字输入入口：半透明浮动「输入法」按钮 → 弹出独立的输入面板 → 逐字注入游戏。
      *
      * 不把输入法直接挂到游戏窗口上，是因为一加/讯飞在被判定为「安全输入」时会给
      * 整个窗口打码（整屏变黑）。独立面板里系统输入法工作完全正常，中文也没问题。
      */
-    private void setupInputMethodBridge(FrameLayout rootView) {
-        final float density = getResources().getDisplayMetrics().density;
-        TextView keyboardButton = new TextView(this);
-        keyboardButton.setText("输入");
-        keyboardButton.setTextSize(13);
-        keyboardButton.setTextColor(0xffffffff);
-        keyboardButton.setGravity(Gravity.CENTER);
-        android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
-        background.setColor(0x59000000);
-        background.setCornerRadius(20 * density);
-        background.setStroke((int)(1 * density), 0x66ffffff);
-        keyboardButton.setBackground(background);
-        keyboardButton.setAlpha(0.85f);
-        keyboardButton.setOnClickListener(view -> showTextInputDialog());
-
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                (int)(58 * density), (int)(30 * density), Gravity.TOP | Gravity.END);
-        params.setMargins(0, (int)(10 * density), (int)(10 * density), 0);
-        rootView.addView(keyboardButton, params);
-    }
-
     private void showTextInputDialog() {
         final EditText input = new EditText(this);
         input.setHint("输入要发送到游戏的文字");
@@ -822,7 +839,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // PvZ 是纯点击的 2D 游戏：手指落点必须就是鼠标落点（绝对映射），
         // 默认的「相对移动 + 点光标所在处」在手机上等于点不到东西。
         touchpadView.setMoveCursorToTouchpoint(preferences.getBoolean("move_cursor_to_touchpoint", true));
-        touchpadView.setFourFingersTapCallback(() -> {
+        if (!packagedSession) touchpadView.setFourFingersTapCallback(() -> {
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.openDrawer(GravityCompat.START);
         });
         rootView.addView(touchpadView);
@@ -834,16 +851,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsView.setVisibility(View.GONE);
         rootView.addView(inputControlsView);
 
-        if (getIntent().getBooleanExtra("controls_text_input", true)) setupInputMethodBridge(rootView);
-        if (getIntent().getBooleanExtra("controls_wasd", false)) {
-            wasdPad = new com.pvzhe.hybrid.WasdPad(this, xServer);
-            rootView.addView(wasdPad, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM | Gravity.LEFT));
-        }
-        if (getIntent().getBooleanExtra("controls_fps", true)) {
-            com.pvzhe.hybrid.RenderModeBadge.start(this, rootView);
-        }
+        gameControls = new com.pvzhe.hybrid.GameControls(this, rootView, xServer,
+                getIntent().getStringExtra("controls_json"), this::showTextInputDialog);
 
         if (container != null && container.getHUDMode() != FrameRating.Mode.DISABLED.ordinal()) {
             frameRating = new FrameRating(this);
@@ -968,7 +977,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // graphics library independently of the player's Wine prefix.
         boolean classicGladio = GraphicsDrivers.GLADIO.equals(graphicsDriver[1])
                 && getIntent().getBooleanExtra("classic_gladio", false);
-        String glVersion = classicGladio ? DefaultVersion.GLADIO + "-pvz1" : DefaultVersion.valueOf(graphicsDriver[1]);
+        String classicSuffix = getIntent().getBooleanExtra("optimized_classic", false) ? "-pvz2" : "-pvz1";
+        String glVersion = classicGladio ? DefaultVersion.GLADIO + classicSuffix : DefaultVersion.valueOf(graphicsDriver[1]);
         cacheId += "-"+graphicsDriver[1]+"-"+glVersion;
 
         String currentGraphicsDriver = preferences.getString("current_graphics_driver", "");

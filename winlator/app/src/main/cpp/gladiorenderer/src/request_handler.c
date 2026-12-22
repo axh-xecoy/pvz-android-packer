@@ -1,4 +1,5 @@
 #include "request_handler.h"
+#include "scene_channel.h"
 #include "shader_converter.h"
 #include "gl_formats.h"
 #include "attrib_stack.h"
@@ -804,20 +805,27 @@ void gd_handle_glDrawArrays(GLContext* context) {
     GLint first = ArrayBuffer_getInt(&context->inputBuffer);
     GLsizei count = ArrayBuffer_getInt(&context->inputBuffer);
 
+    if (__atomic_load_n(&scene_active, __ATOMIC_ACQUIRE) &&
+            ((mode == GL_TRIANGLES && count == 9) || __atomic_load_n(&scene_pending, __ATOMIC_ACQUIRE))) {
+        ArrayBuffer *b = &context->inputBuffer;
+        if (b->buffer && b->position >= 0 && b->position <= b->size && b->size <= b->capacity)
+            scene_draw((const unsigned char *)b->buffer + b->position, b->size - b->position);
+    }
     int pe = glPerfEnabled();
     unsigned long long t0 = pe ? glPerfNow() : 0;
     if (pe) glPerfCount(5, (unsigned long long)count);
     ShaderConverter_updateBoundProgram();
     unsigned long long t1 = pe ? glPerfNow() : 0;
-    bool done = readUnboundVertexArrays(context, mode, count, NULL, GL_NONE, first, true);
+    BgraDrawState colors = {0};
+    bool done = readUnboundVertexArrays(context, mode, count, NULL, GL_NONE, first, &colors);
     unsigned long long t2 = pe ? glPerfNow() : 0;
-    int baseFirst = glVertexArrayBaseFirst();
-    if (baseFirst < 0) baseFirst = first;
-    if (!done) glDrawArrays(mode, baseFirst, count);
+    if (!done) glDrawArrays(mode, first, count);
+    unsigned long long t3 = pe ? glPerfNow() : 0;
+    if (colors.restore) restoreBgraColors(&colors);
     if (pe) {
         glPerfSub(GLPROF_SHADER, t1 - t0);
-        glPerfSub(GLPROF_ATTRS, t2 - t1);
-        if (!done) glPerfSub(GLPROF_GLDRAW, glPerfNow() - t2);
+        glPerfSub(GLPROF_ATTRS, t2 - t1 + (colors.restore ? glPerfNow() - t3 : 0));
+        if (!done) glPerfSub(GLPROF_GLDRAW, t3 - t2);
     }
 }
 
@@ -828,10 +836,8 @@ void gd_handle_glDrawArraysInstanced(GLContext* context) {
     GLsizei instancecount = ArrayBuffer_getInt(&context->inputBuffer);
 
     ShaderConverter_updateBoundProgram();
-    if (readUnboundVertexArrays(context, mode, count, NULL, GL_NONE, first, false)) return;
-    int baseFirst = glVertexArrayBaseFirst();
-    if (baseFirst < 0) baseFirst = first;
-    glDrawArraysInstanced(mode, baseFirst, count, instancecount);
+    if (readUnboundVertexArrays(context, mode, count, NULL, GL_NONE, first, NULL)) return;
+    glDrawArraysInstanced(mode, first, count, instancecount);
 }
 
 void gd_handle_glDrawBuffer(GLContext* context) {
@@ -854,7 +860,7 @@ void gd_handle_glDrawElements(GLContext* context) {
 
     ShaderConverter_updateBoundProgram();
     void* indices = NULL;
-    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, false)) return;
+    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, NULL)) return;
     glDrawElements(mode, count, type, indices);
 }
 
@@ -866,7 +872,7 @@ void gd_handle_glDrawElementsBaseVertex(GLContext* context) {
 
     ShaderConverter_updateBoundProgram();
     void* indices = NULL;
-    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, false)) return;
+    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, NULL)) return;
     glDrawElementsBaseVertex(mode, count, type, indices, basevertex);
 }
 
@@ -878,7 +884,7 @@ void gd_handle_glDrawElementsInstanced(GLContext* context) {
 
     ShaderConverter_updateBoundProgram();
     void* indices = NULL;
-    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, false)) return;
+    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, NULL)) return;
     glDrawElementsInstanced(mode, count, type, indices, instancecount);
 }
 
@@ -891,7 +897,7 @@ void gd_handle_glDrawElementsInstancedBaseVertex(GLContext* context) {
 
     ShaderConverter_updateBoundProgram();
     void* indices = NULL;
-    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, false)) return;
+    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, NULL)) return;
     glDrawElementsInstancedBaseVertex(mode, count, type, indices, instancecount, basevertex);
 }
 
@@ -917,7 +923,7 @@ void gd_handle_glDrawRangeElements(GLContext* context) {
 
     ShaderConverter_updateBoundProgram();
     void* indices = NULL;
-    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, false)) return;
+    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, NULL)) return;
     glDrawRangeElements(mode, start, end, count, type, indices);
 }
 
@@ -931,7 +937,7 @@ void gd_handle_glDrawRangeElementsBaseVertex(GLContext* context) {
 
     ShaderConverter_updateBoundProgram();
     void* indices = NULL;
-    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, false)) return;
+    if (readUnboundVertexArrays(context, mode, count, &indices, type, -1, NULL)) return;
     glDrawRangeElementsBaseVertex(mode, start, end, count, type, indices, basevertex);
 }
 

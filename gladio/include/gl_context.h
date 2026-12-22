@@ -73,6 +73,7 @@ extern pthread_mutex_t gl_call_mutex;
         
 static inline GLXContext createGLXContext(Display* dpy, int contextId, GLXContext sharedContext) {
     GLXContext context = calloc(1, sizeof(__GLXcontextRec));
+    if (!context) return NULL;
     context->dpy = dpy;
     context->id = contextId;
     GLVertexArrayObject_setBound(&context->clientState, 0);
@@ -85,12 +86,12 @@ static inline GLXContext createGLXContext(Display* dpy, int contextId, GLXContex
 static inline void createGLContextForCallingThread() {
     if (currentGLContext) return;
     int threadId = currentThreadId();
-    glx_send(serverFd, GLX_OPCODE_CREATE_GL_CONTEXT, &threadId, sizeof(int));
-
     GLContext* context = calloc(1, sizeof(GLContext));
+    if (!context) return;
     context->id = threadId;
 
-    if (!setupRingBuffers(context)) {
+    if (!glx_send(serverFd, GLX_OPCODE_CREATE_GL_CONTEXT, &threadId, sizeof(int)) ||
+        !setupRingBuffers(context)) {
         free(context);
         context = NULL;
     }
@@ -102,7 +103,9 @@ static inline void destroyGLContextForCallingThread() {
     if (!glx_send(serverFd, GLX_OPCODE_DESTROY_GL_CONTEXT, &currentGLContext->id, sizeof(int))) return;
 
     ArrayBuffer replyData = {0};
-    if (!glx_recv(serverFd, &replyData)) return;
+    bool received = glx_recv(serverFd, &replyData);
+    ArrayBuffer_free(&replyData);
+    if (!received) return;
 
     if (currentGLContext->serverRing) RingBuffer_free(currentGLContext->serverRing);
     if (currentGLContext->clientRing) RingBuffer_free(currentGLContext->clientRing);

@@ -13,7 +13,6 @@ import java.lang.ref.WeakReference;
 
 public class NotificationUtils {
     private static final String CHANNEL_ID = "winlator_foreground_service";
-    private static final String CHANNEL_NAME = "Winlator Foreground Service";
 
     private final Context context;
     private final NotificationManager notificationManager;
@@ -82,7 +81,11 @@ public class NotificationUtils {
      */
     public Notification createForegroundNotification(String content, String title, Class<?> serviceClass, String exitAction, Class<?> targetActivity) {
         Intent intent = new Intent(context, targetActivity);
-        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (targetActivity == com.pvzhe.hybrid.BootActivity.class) {
+            // Resume the entire task. CLEAR_TOP would close the game over BootActivity.
+            intent = Intent.makeMainActivity(intent.getComponent());
+            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        } else intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
         PendingIntent pendingIntent = PendingIntent.getActivity(
                 context, 0, intent,
@@ -161,9 +164,9 @@ public class NotificationUtils {
         createNotificationChannel(
                 context,
                 CHANNEL_ID,
-                CHANNEL_NAME,
+                context.getApplicationInfo().loadLabel(context.getPackageManager()).toString(),
                 NotificationManager.IMPORTANCE_LOW,
-                "Allows to display Winlator foreground notifications"
+                null
         );
     }
 

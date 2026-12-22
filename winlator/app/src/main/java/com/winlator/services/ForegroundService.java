@@ -38,6 +38,7 @@ public class ForegroundService extends Service {
     private static final String ACTION_ENSURE_FOREGROUND = BuildConfig.APPLICATION_ID + ".action.ENSURE_FOREGROUND";
 
     private static final AtomicBoolean sessionActive = new AtomicBoolean(false);
+    private static volatile boolean packagedGame;
     private static final AtomicBoolean serviceRunning = new AtomicBoolean(false);
     private static volatile boolean serviceStopping = false;
     private static volatile boolean isSessionInBackground = false;
@@ -62,11 +63,12 @@ public class ForegroundService extends Service {
     private static final String NOTIFICATION_ID_NAME = "winlator.FGS";
 
     // ── Container / game session lifecycle ──────────────────────────────────────────────
-    public static void startSession(Context ctx) {
+    public static void startSession(Context ctx, boolean packaged) {
         if (ctx == null) return;
         prefs = PreferenceManager.getDefaultSharedPreferences(ctx.getApplicationContext());
         if (prefs != null) {
-            if (!prefs.getBoolean("enable_background_protection", false)) {
+            // Packaged games never expose the Winlator settings screen.
+            if (!prefs.getBoolean("enable_background_protection", packaged)) {
                 Log.i(TAG, "startSession called with background protection disabled; ignoring");
                 return;
             }
@@ -76,6 +78,7 @@ public class ForegroundService extends Service {
             return;
         }
 
+        packagedGame = packaged;
         sessionActive.set(true);
         isSessionInBackground = false;
         Log.d(TAG, "startSession");
@@ -261,7 +264,6 @@ public class ForegroundService extends Service {
 
         serviceStopping = false;
         ensureForeground();
-        serviceRunning.set(true);
 
         if (!hasReason()) {
             Log.d(TAG, "onStartCommand found no active reason; stopping immediately");
@@ -277,11 +279,12 @@ public class ForegroundService extends Service {
         boolean containerActive = sessionActive.get();
 
         // Determine target activity: Game screen if active, else Main menu
-        Class<?> targetActivity = containerActive ? XServerDisplayActivity.class : MainActivity.class;
+        Class<?> targetActivity = packagedGame ? com.pvzhe.hybrid.BootActivity.class :
+                (containerActive ? XServerDisplayActivity.class : MainActivity.class);
 
         Notification n = notificationUtils.createForegroundNotification(
                 getNotificationContent(),
-                "Winlator",
+                getApplicationInfo().loadLabel(getPackageManager()).toString(),
                 XServerDisplayActivity.class, // Service class for the 'Exit' action
                 null, // Exit action here, not used because might cause issues
                 targetActivity // Activity class for the 'Open' (notification tap) action
@@ -296,17 +299,27 @@ public class ForegroundService extends Service {
             // Only call startForeground the first time. Use notify() for updates.
             if (!serviceRunning.get()) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(notificationId, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                    int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+                    if (packagedGame) type = Build.VERSION.SDK_INT >= 34
+                            ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE;
+                    startForeground(notificationId, n, type);
                 }
                 else {
                     startForeground(notificationId, n);
                 }
+                serviceRunning.set(true);
             }
             else {
                 notificationUtils.notify(notificationId, n);
             }
         } catch (Exception e) {
             Log.w(TAG, "Failed to startForeground in ensureForeground()", e);
+            // A failed promotion must not leave a pending startForegroundService
+            // request that can take down the game on timeout.
+            if (!serviceRunning.get()) {
+                serviceStopping = true;
+                stopSelf();
+            }
         }
     }
 
@@ -327,15 +340,10 @@ public class ForegroundService extends Service {
         sessionActive.set(false);
         isSessionInBackground = false;
 
-        new Thread(() -> new Handler(Looper.getMainLooper()).post(() -> {
-            serviceRunning.set(false);
-            if (instance != null) {
-                instance.stopForegroundCompat();
-                instance.stopSelf();
-            }
-            new Handler(Looper.getMainLooper()).postDelayed(
-                    () -> android.os.Process.killProcess(android.os.Process.myPid()), 500L);
-        }), "ForegroundServiceCleanup").start();
+        updateForegroundState(this);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!sessionActive.get()) android.os.Process.killProcess(android.os.Process.myPid());
+        }, 500L);
     }
 
     @Override
@@ -355,6 +363,7 @@ public class ForegroundService extends Service {
             try { unregisterReceiver(screenStateReceiver); } catch (Exception ignored) {}
             screenStateReceiver = null;
         }
+        if (screenReceiverThread != null) screenReceiverThread.quitSafely();
 
         if (notificationUtils != null) {
             notificationUtils.cancel(notificationId);
@@ -376,6 +385,8 @@ public class ForegroundService extends Service {
         if (svc == null) return "Winlator is running in the background";
 
         if (sessionActive.get()) {
+            if (packagedGame) return svc.getString(isSessionInBackground
+                    ? R.string.game_session_background : R.string.game_session_running);
             return isSessionInBackground && (isDeviceLocked() || !isInPictureInPictureMode())
                     ? svc.getString(R.string.fgs_notification_content_container_background)
                     : svc.getString(R.string.fgs_notification_content_container_foreground);

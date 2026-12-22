@@ -35,8 +35,6 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     private TextView statusView;
     private ProgressBar progressView;
     private boolean started;
-    private boolean launched;
-    private boolean waitingForRetry;
     private boolean packaged;
 
     @Override
@@ -59,15 +57,12 @@ public class BootActivity extends Activity implements Provisioner.Progress {
                 subtitle.setVisibility(View.GONE);
             }
         }
-        if (packaged && savedInstanceState != null && savedInstanceState.getBoolean("launched")) {
-            launched = true;
-        } else if (packaged || !requestStoragePermission()) start();
+        if (packaged || !requestStoragePermission()) start();
     }
 
-    @Override
-    protected void onSaveInstanceState(Bundle out) {
-        super.onSaveInstanceState(out);
-        out.putBoolean("launched", launched || waitingForRetry);
+    public static void onGameWindowReady(Activity activity) {
+        activity.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove(KEY_LAST_LAUNCH_AT).remove(KEY_RAPID_COUNT).apply();
     }
 
     private boolean requestStoragePermission() {
@@ -166,41 +161,17 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         if (packaged) {
             intent.putExtra("packaged_apk", getApplicationInfo().sourceDir);
             intent.putExtra("classic_gladio", profile.packagedPayload.classicTuning);
-            intent.putExtra("controls_text_input", profile.packagedPayload.textInput);
-            intent.putExtra("controls_wasd", profile.packagedPayload.wasd);
-            intent.putExtra("controls_fps", profile.packagedPayload.fps);
+            intent.putExtra("optimized_classic", profile.packagedPayload.optimizedClassic);
+            intent.putExtra("gles_scene", profile.packagedPayload.glesScene);
+            intent.putExtra("cmp_box64", profile.packagedPayload.cmpBox64);
+            intent.putExtra("controls_json", profile.packagedPayload.controlsJson);
             intent.putExtra("packaged_exe_dos", result.packagedExeDos);
             intent.putExtra("packaged_cwd_dos", result.packagedCwdDos);
         }
-        launched = true;
+        if (isFinishing() || isDestroyed()) return;
         startActivity(intent);
-        // 不 finish：游戏异常退出时回到这里，由 onResume 判断是否要提示重试，
-        // 避免「启动失败 → 被拉起 → 再失败」的无限循环。
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (launched && statusView != null) {
-            // 从游戏界面退回来 = 启动失败或用户退出
-            launched = false;
-            waitingForRetry = true;
-            progressView.setVisibility(View.INVISIBLE);
-            statusView.setText("游戏已退出\n点击重新启动");
-            statusView.setOnClickListener(v -> {
-                statusView.setOnClickListener(null);
-                waitingForRetry = false;
-                progressView.setVisibility(View.VISIBLE);
-                statusView.setText("正在启动…");
-                if (packaged) {
-                    // Recreate process-wide native renderer state only on explicit retry.
-                    com.winlator.core.AppUtils.restartApplication(this);
-                    return;
-                }
-                started = false;
-                start();
-            });
-        }
+        // The display owns the task now. Only pre-launch failures offer a retry.
+        finish();
     }
 
     private void fail(Throwable t) {

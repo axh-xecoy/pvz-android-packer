@@ -1,0 +1,168 @@
+--- a/src/wrapped/wrappedlibc.c
++++ b/src/wrapped/wrappedlibc.c
+@@ -1229,7 +1229,17 @@
+ EXPORT int my_asprintf(x64emu_t* emu, void** buff, void * fmt, uint64_t * b) {
+     myStackAlign(emu, (const char*)fmt, b, emu->scratch, R_EAX, 2);
+     PREPARE_VALIST;
+-    return vasprintf((char**)buff, (char*)fmt, VARARGS);
++    int rc = vasprintf((char**)buff, (char*)fmt, VARARGS);
++    const char *tmp = getenv("LAB_WINE_TEMP");
++    if (tmp && rc > 0 && strstr(fmt,"/tmp/.wine-%u")) {
++        char *old = *buff;
++        char *tail = strstr(old,"/tmp/.wine-");
++        if(tail) {
++            rc=asprintf((char**)buff,"%s%s",tmp,tail+4);
++            free(old);
++        }
++    }
++    return rc;
+ }
+ EXPORT int my___asprintf(x64emu_t* emu, void** buff, void * fmt, uint64_t * b) __attribute__((alias("my_asprintf")));
+ 
+@@ -3772,7 +3782,9 @@
+     if(emu && (BOX64ENV(log)>=LOG_DEBUG || BOX64ENV(dynarec_log)>=LOG_DEBUG)) {printf_log(LOG_NONE, "mprotect(%p, 0x%lx, 0x%x)\n", addr, len, prot);}
+     if(prot&PROT_WRITE)
+         prot|=PROT_READ;    // PROT_READ is implicit with PROT_WRITE on x86_64
+-    int ret = mprotect(addr, len, prot);
++    /* Guest x86 RX pages are input data on ARM. Keep host pages read-only. */
++    int host = (prot==(PROT_READ|PROT_EXEC) && getenv("LAB_WINE_TEMP")) ? PROT_READ : prot;
++    int ret = mprotect(addr, len, host);
+     if(!ret && len) {
+         updateProtection((uintptr_t)addr, len, prot);
+     }
+@@ -5057,3 +5069,6 @@
+     return;     // do not unload...
+ 
+ #include "wrappedlib_init.h"
++
++#define LAB_NAME(x) my_lab_##x
++#include "../lab_channel.inc"
+--- a/src/wrapped/wrappedlibc_private.h
++++ b/src/wrapped/wrappedlibc_private.h
+@@ -6,7 +6,7 @@
+ GO(abort, vFv)
+ //DATAB(__abort_msg, 
+ GO(abs, iFi)
+-GO(accept, iFipp)
++GO2(accept, iFipp, my_lab_accept)
+ GO(accept4, iFippi)
+ GOW(access, iFpi)
+ GO(acct, iFp)
+@@ -77,7 +77,7 @@
+ GO(bcmp, iFppL)
+ GO(bcopy, vFppL)
+ //GO(bdflush, 
+-GOW(bind, iFipu)
++GOW2(bind, iFipu, my_lab_bind)
+ GO(bindresvport, iFip)
+ GOW(bindtextdomain, pFpp)
+ GOW(bind_textdomain_codeset, pFpp)
+@@ -1221,7 +1221,7 @@
+ //GO(__libc_vfork, 
+ GOW(link, iFpp)
+ GO(linkat, iFipipi)
+-GOW(listen, iFii)
++GOW2(listen, iFii, my_lab_listen)
+ GO(listxattr, lFppL)
+ GO(llabs, IFI)
+ GO(lldiv, HFII)
+--- a/src/wrapped32/wrappedlibc.c
++++ b/src/wrapped32/wrappedlibc.c
+@@ -1059,6 +1059,13 @@
+     PREPARE_VALIST_32;
+     char* res = NULL;
+     int ret = vasprintf(&res, fmt, VARARGS_32);
++    const char *tmp = getenv("LAB_WINE_TEMP");
++    if (tmp && ret > 0 && (!strcmp(fmt, "/tmp/.wine-%u") || !strcmp(fmt, "/tmp/.wine-%u/server-%llx-%llx"))) {
++        char *old = res;
++        res = NULL;
++        ret = asprintf(&res, "%s%s", tmp, old + 4);
++        free(old);
++    }
+     *buff = to_ptrv(res);
+     return ret;
+ }
+@@ -3762,3 +3769,27 @@
+     my32_stderr = to_ptrv(my__IO_2_1_stderr_);
+ 
+ #include "wrappedlib_init32.h"
++
++#define LAB_NAME(x) my32_lab_##x
++#include "../lab_channel.inc"
++
++/* Only the Wine server's NULL-mask, bounded event array is supported here. */
++EXPORT int my32___epoll_pwait2_time64(x64emu_t *emu, int fd, void *out, int n, uint32_t tm, void *mask)
++{
++    struct epoll_event events[256];
++    if (n <= 0 || n > 256 || !out || mask) { errno = ENOSYS; return -1; }
++    struct timespec ts;
++    if (tm) memcpy(&ts, from_ptrv(tm), sizeof ts);
++    int rc = epoll_pwait2(fd, events, n, tm ? &ts : NULL, NULL);
++    if (rc > 0) UnalignEpollEvent32(out, events, rc);
++    return rc;
++}
++
++EXPORT int my32___fstatat64_time64(x64emu_t *emu, int fd, void *name, void *out, int flags)
++{
++    struct stat64 st;
++    if (!out) { errno = EFAULT; return -1; }
++    int rc = fstatat64(fd, name, &st, flags);
++    if (rc == 0) UnalignStat64_32_t64(&st, out);
++    return rc;
++}
+--- a/src/wrapped32/wrappedlibc_private.h
++++ b/src/wrapped32/wrappedlibc_private.h
+@@ -21,7 +21,7 @@
+ // a64l
+ GO(abort, vEv)
+ GO(abs, iEi)
+-GOW(accept, iEipp)
++GOW2(accept, iEipp, my32_lab_accept)
+ GOW(accept4, iEippi)
+ GOW(access, iEpi)
+ // acct
+@@ -107,7 +107,7 @@
+ GOW(bcmp, iEppL)
+ //GO(bcopy, vEppL)
+ // bdflush
+-GOW(bind, iEipu)
++GOW2(bind, iEipu, my32_lab_bind)
+ // bindresvport
+ GOW(bindtextdomain, tEpp)
+ GOW(bind_textdomain_codeset, tEpp)
+@@ -268,7 +268,7 @@
+ GOM(epoll_create, iEEi)     //%% not needed, but used in syscall
+ GOM(epoll_create1, iEEO)    //%%
+ GOM(epoll_ctl, iEEiiip)     //%% align epool_event structure
+-// epoll_pwait
++GOM(__epoll_pwait2_time64, iEEipiup)
+ GOM(epoll_wait, iEEipii)    //%% need realign of epoll_event structure
+ // erand48
+ // erand48_r    // Weak
+@@ -316,7 +316,7 @@
+ GOW(fcloseall, iEv)
+ GOM(fcntl, iEEiiN)   //%% this also use a vararg for 3rd argument
+ GOM(__fcntl, iEEiiN) //%%
+-GO2(__fcntl_time64, iEiiN, my_fcntl)
++GO2(__fcntl_time64, iEEiiN, my32_fcntl64)
+ GOM(fcntl64, iEEiiN) //%%
+ //GO(fcvt, pEdipp)
+ //GO(fcvt_r, iEdipppL)
+@@ -427,7 +427,7 @@
+ GOM(__fstat64_time64, iFEip)
+ GOM(fstatat, iEEippi)
+ GOM(fstatat64, iEEippi)
+-GO2(__fstatat64_time64, iEippi, fstatat)
++GOM(__fstatat64_time64, iEEippi)
+ GOWM(fstatfs, iEip) //%%,noE
+ GOWM(fstatfs64, iEip)    //%%,noE
+ GOM(fstatvfs, iEEip)
+@@ -1061,7 +1061,7 @@
+ GO2(__libc_valloc, pEL, valloc)
+ GOW(link, iEpp)
+ //GO(linkat, iEipipi)
+-GOW(listen, iEii)
++GOW2(listen, iEii, my32_lab_listen)
+ GO(listxattr, iEppL)
+ // llabs
+ // lldiv

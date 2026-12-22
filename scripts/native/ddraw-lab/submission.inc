@@ -3,15 +3,31 @@ struct lab_stats lab;
 
 struct lab_slot
 {
-    UINT size, stride, offset;
-    BYTE data[192];
+    UINT size, stride, offset, epoch;
 };
 
+#define LAB_SHORT_DRAW 192
+#define LAB_SHADOW_BYTES (2 * 1024 * 1024)
 struct lab_cache
 {
     struct wined3d_streaming_buffer stream;
+    UINT epoch;
+    BOOL reserved;
     struct lab_slot slots[8192];
+    /* Mirror only bytes written to the private stream. A slot is never
+     * allowed to outlive a DISCARD, including a rollover between modes. */
+    BYTE shadow[LAB_SHADOW_BYTES];
 };
+
+static void lab_discard(struct lab_cache *cache)
+{
+    ++lab.wraps;
+    if (!++cache->epoch)
+    {
+        memset(cache->slots, 0, sizeof(cache->slots));
+        cache->epoch = 1;
+    }
+}
 
 static void lab_free(struct d3d_device *device)
 {
@@ -39,20 +55,50 @@ static HRESULT lab_upload(struct d3d_device *device, const void *vertices, UINT 
     struct wined3d_buffer *old;
     DWORD key[2], hash;
     HRESULT hr;
+    BOOL large = size > LAB_SHORT_DRAW;
+    BOOL shared = FALSE, compare = !large;
+#ifdef LAB_BATCH
+    shared = lab.batch == 4 || lab.batch == 5 || lab.batch == 7 || lab.batch == 8 || lab.batch == 10;
+    if (large && shared && lab.batch != 5) compare = TRUE;
+    if (large) ++lab.large;
+#endif
 
     ++lab.draws;
     if (lab.mode & LAB_VERTICES && device->hardware_device && !device->recording &&
-            size >= 8 && size <= sizeof(slot->data) && stride && !(size % stride))
+            size >= 8 && (shared || !large) && stride && !(size % stride))
     {
+#ifdef LAB_BATCH
+        BOOL reserve = lab.batch == 7 || lab.batch == 8 || lab.batch == 10;
+        if (device->lab_cache && device->lab_cache->reserved != reserve)
+            lab_free(device);
+#endif
         if (!device->lab_cache) device->lab_cache = lab_create();
         if ((cache = device->lab_cache))
         {
+#ifdef LAB_BATCH
+            if (reserve && !cache->reserved)
+            {
+                UINT pos;
+                void *data;
+                /* Grow the private buffer before its first draw. Leave the
+                 * discarded prefix unreferenced and let Wine roll it over. */
+                if (SUCCEEDED(wined3d_streaming_buffer_map(device->wined3d_device,
+                        &cache->stream, sizeof(cache->shadow), stride, &pos, &data)))
+                    wined3d_streaming_buffer_unmap(&cache->stream);
+                else ++lab.reserve_fail;
+                cache->reserved = TRUE;
+            }
+#endif
             memcpy(key, vertices, sizeof(key));
-            hash = (key[0] * 2654435761u) ^ (key[1] * 2246822519u);
+            hash = (key[0] * 2654435761u) ^ (key[1] * 2246822519u) ^ (size * 3266489917u);
             slot = &cache->slots[(hash ^ (hash >> 16)) & (ARRAY_SIZE(cache->slots) - 1)];
-            if (slot->size == size && slot->stride == stride && !memcmp(vertices, slot->data, size))
+            if (compare && slot->epoch == cache->epoch && slot->size == size &&
+                    slot->stride == stride && !memcmp(vertices, cache->shadow + slot->offset, size))
             {
                 ++lab.reuse;
+#ifdef LAB_BATCH
+                if (large) ++lab.large_hits;
+#endif
                 *offset = slot->offset;
                 *buffer = cache->stream.buffer;
                 return D3D_OK;
@@ -62,15 +108,15 @@ static HRESULT lab_upload(struct d3d_device *device, const void *vertices, UINT 
                     vertices, size, stride, offset);
             if (SUCCEEDED(hr))
             {
-                if (!*offset || old != cache->stream.buffer)
+                if (!*offset || old != cache->stream.buffer) lab_discard(cache);
+                if (compare && size <= sizeof(cache->shadow) && *offset <= sizeof(cache->shadow) - size)
                 {
-                    ++lab.wraps;
-                    memset(cache->slots, 0, sizeof(cache->slots));
+                    slot->epoch = cache->epoch;
+                    slot->size = size;
+                    slot->stride = stride;
+                    slot->offset = *offset;
+                    memcpy(cache->shadow + *offset, vertices, size);
                 }
-                slot->size = size;
-                slot->stride = stride;
-                slot->offset = *offset;
-                memcpy(slot->data, vertices, size);
                 *buffer = cache->stream.buffer;
                 return hr;
             }

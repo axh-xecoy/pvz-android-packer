@@ -7,7 +7,9 @@ from pathlib import Path
 
 MODES = ("baseline", "GPU", "state", "GPU+state", "vertices", "GPU+vertices",
          "D3D7", "GPU+D3D7")
-BATCH_MODES = {"a": "same texture", "b": "atlas batch", "c": "atlas single"}
+BATCH_MODES = {"a": "same texture", "b": "atlas batch", "c": "atlas single",
+               "d": "shared cache", "e": "shared stream", "f": "wide atlas",
+               "g": "wide+reserve", "h": "reserve", "i": "single page", "j": "page+reserve"}
 
 
 def check_batches(block, mode, data):
@@ -16,11 +18,17 @@ def check_batches(block, mode, data):
     else:
         valid = (0 < data["batches"] <= data["accepted"] <= data["offered"]
                  and 0 <= data["atlas"] <= data["accepted"]
-                 and bool(data["atlas"]) == (mode in ("b", "c"))
+                 and bool(data["atlas"]) == (mode != "a")
                  and (data["batches"] == data["accepted"]) == (mode == "c")
                  and data["offered"] - data["accepted"] + data["batches"] == data["d3d_draw"])
     if not valid:
         raise ValueError(f"{block}: inconsistent batch counters")
+    if "large" in data:
+        if not (0 <= data["largehits"] <= min(data["large"], data["reuse"])
+                and data["large"] <= data["d3d_draw"]
+                and (mode in ("d", "g", "h", "j") or not data["largehits"])
+                and not data.get("reservefail", 0)):
+            raise ValueError(f"{block}: inconsistent stream counters")
 
 
 def percentile(histogram, q):

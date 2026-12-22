@@ -1,0 +1,35 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1489,7 +1489,7 @@
+                                     && (((p[2]&7) == idx) != (((p[2]>>3)&7) == idx))
+                                     && !dyn->insts[inc].x64.gen_flags && !l->need_before && !l->barrier
+                                     && !m->barrier && !j->barrier && !dyn->insts[top].wfe) {
+-                                enum { LANES = 8, EXTRA = 8 + 4*(LANES-1) - 1 };
++                                enum { GROUP = 8, LANES = GROUP + 1, EXTRA = 8 + 4*GROUP + 2 };
+                                 uint32_t lo = 4096, hi = 0, limit = 0;
+                                 int last = inc;
+                                 for (int c = inc+1; c+1 < dyn->size && c <= inc+17; c += 2) {
+@@ -1523,6 +1523,11 @@
+                                     if (simple) {
+                                         const int done = dyn->native_size + EXTRA*4;
+                                         CBNZw(x1, done-dyn->native_size);
++                                        /* Recheck the index range and 32-bit base before
++                                         * each group, including a repeated zero group. Each
++                                         * next load follows its own zero test and updates
++                                         * both guest registers before it can fault. */
++                                        const int again = dyn->native_size;
+                                         CMPSw_U12(TO_NAT(idx), lo-(LANES-1));
+                                         Bcond(cLT, 16);
+                                         SUBw_U12(x3, TO_NAT(idx), hi);
+@@ -1534,8 +1539,10 @@
+                                             ADDw_U12(TO_NAT(idx), TO_NAT(idx), 1);
+                                             ADDw_U12(TO_NAT(tmpreg), TO_NAT(tmpreg), 1);
+                                             LDURw_I9(x1, x2, fixedaddress+4*k);
+-                                            if (k+1 < LANES) { CBNZw(x1, done-dyn->native_size); }
++                                            CBNZw(x1, done-dyn->native_size);
+                                         }
++                                        ADDw_U12(x2, x2, 4*GROUP);
++                                        B(again - dyn->native_size);
+                                     } else
+ #endif
+                                     { for (int k = 0; k < EXTRA; ++k) { NOP; } }

@@ -1,0 +1,4 @@
+<resources>
+    <string name="game_session_background">游戏已暂停，点按返回游戏</string>
+    <string name="game_session_running">游戏运行中</string>
+</resources>

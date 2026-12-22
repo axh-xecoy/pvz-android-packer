@@ -1,0 +1,81 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1454,10 +1454,10 @@
+                     GETED((opcode==0x81)?4:1);
+                     if(opcode==0x81) i64 = F32S; else i64 = F8S;
+ #if STEP >= 2
+-                    /* For a 32-bit indexed test, execute a bounded run of the
+-                     * zero path inside the CMP. Preserve separate scalar loads,
+-                     * source order, the faulting guest IP, and both GPRs at each
+-                     * load. The nonzero path and the tail always use normal code. */
++                    /* Lab only: read ahead eight aligned dwords in ordinary RAM.
++                     * All nine accesses stay in one 4K page. Commit only the
++                     * zero prefix, then resume at the first nonzero word.
++                     * Do not use for MMIO, concurrent mutation or watchpoints. */
+                     if (rex.is32bits && !rex.w && opcode == 0x83 && nextop == 0x7c
+                             && !i64 && wback == x2 && ed == x1 && ninst > 0
+                             && ninst+1 < dyn->size && !BOX64ENV(dynarec_strongmem)
+@@ -1489,7 +1489,7 @@
+                                     && (((p[2]&7) == idx) != (((p[2]>>3)&7) == idx))
+                                     && !dyn->insts[inc].x64.gen_flags && !l->need_before && !l->barrier
+                                     && !m->barrier && !j->barrier && !dyn->insts[top].wfe) {
+-                                enum { LANES = 8, EXTRA = 8 + 4*(LANES-1) - 1 };
++                                enum { GROUP = 8, LANES = GROUP + 1, PREFIX_OPS = 8 + 7 + 6 + 4, PAIRS = 3*3 + 1, TAIL = 5, EXTRA = PREFIX_OPS + PAIRS + TAIL };
+                                 uint32_t lo = 4096, hi = 0, limit = 0;
+                                 int last = inc;
+                                 for (int c = inc+1; c+1 < dyn->size && c <= inc+17; c += 2) {
+@@ -1523,6 +1523,7 @@
+                                     if (simple) {
+                                         const int done = dyn->native_size + EXTRA*4;
+                                         CBNZw(x1, done-dyn->native_size);
++                                        const int again = dyn->native_size;
+                                         CMPSw_U12(TO_NAT(idx), lo-(LANES-1));
+                                         Bcond(cLT, 16);
+                                         SUBw_U12(x3, TO_NAT(idx), hi);
+@@ -1530,12 +1531,41 @@
+                                         Bcond(cHI, done-dyn->native_size);
+                                         ADDSw_U12(x3, x2, 4*(LANES-1));
+                                         Bcond(cCS, done-dyn->native_size);
+-                                        for (int k = 1; k < LANES; ++k) {
+-                                            ADDw_U12(TO_NAT(idx), TO_NAT(idx), 1);
+-                                            ADDw_U12(TO_NAT(tmpreg), TO_NAT(tmpreg), 1);
+-                                            LDURw_I9(x1, x2, fixedaddress+4*k);
+-                                            if (k+1 < LANES) { CBNZw(x1, done-dyn->native_size); }
++                                        // Require the first scalar and both pairs to share a page.
++                                        if (fixedaddress >= 0) {
++                                            ADDx_U12(x3, x2, fixedaddress);
++                                        } else {
++                                            SUBx_U12(x3, x2, -fixedaddress);
+                                         }
++                                        TSTw_mask(x3, 0, 1);
++                                        Bcond(cNE, done-dyn->native_size);
++                                        ANDw_mask(x4, x3, 0, 11);
++                                        CMPSw_U12(x4, 4096-LANES*4);
++                                        Bcond(cHI, done-dyn->native_size);
++                                        ADDx_U12(x3, x3, 4);
++                                        const int select = done - TAIL*4;
++                                        const int first = select - PAIRS*4;
++                                        LDPx_S7_offset(x4, x5, x3, 0);
++                                        LDPx_S7_offset(x6, x1, x3, 16);
++                                        CBNZx(x4, first-dyn->native_size);
++                                        CBNZx(x5, first+12-dyn->native_size);
++                                        CBNZx(x6, first+24-dyn->native_size);
++                                        CBNZx(x1, first+36-dyn->native_size);
++                                        ADDw_U12(TO_NAT(idx), TO_NAT(idx), GROUP);
++                                        ADDw_U12(TO_NAT(tmpreg), TO_NAT(tmpreg), GROUP);
++                                        ADDw_U12(x2, x2, GROUP*4);
++                                        B(again-dyn->native_size);
++                                        for (int pair = 0; pair < 3; ++pair) {
++                                            MOVx_REG(x1, x4+pair);
++                                            MOVZw(x3, 1+2*pair);
++                                            B(select-dyn->native_size);
++                                        }
++                                        MOVZw(x3, 7);
++                                        CBNZw(x1, 12);
++                                        LSRx(x1, x1, 32);
++                                        ADDw_U12(x3, x3, 1);
++                                        ADDw_REG(TO_NAT(idx), TO_NAT(idx), x3);
++                                        ADDw_REG(TO_NAT(tmpreg), TO_NAT(tmpreg), x3);
+                                     } else
+ #endif
+                                     { for (int k = 0; k < EXTRA; ++k) { NOP; } }

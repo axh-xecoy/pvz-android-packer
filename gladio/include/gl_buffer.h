@@ -16,6 +16,9 @@ typedef struct GLBuffer {
     int usage;
     short drawStride;
     bool mapped;
+#ifdef GLADIO_LAB_LOW_MAP
+    bool wineAllocation;
+#endif
 } GLBuffer;
 
 extern GLBuffer* GLBuffer_getBound(GLenum target);

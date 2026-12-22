@@ -27,10 +27,9 @@ app/
 }
 ```
 
-- `id` 决定 Android 安装身份。新项目默认将它转为小写作为容器标识。已有独立标识的项目应保留 `packId`，例如本仓库的 `pvzhe-classic`。
+- `id` 决定 Android 安装身份。默认项目自动使用内部标识 `default`，无需填写 `packId`。不同安装 ID 的容器和游戏目录分别位于各自的应用私有目录内。旧测试容器 `pvzhe-classic` 不迁移，切换后按首次安装初始化。
 - `version` 为显示版本，可用 `--version` 替代。通常自动生成 Android 版本编号，需要手动递增时设置 `versionCode`。
 - `exe` 是容器内的启动路径。游戏工作目录 `cwd` 默认为 EXE 所在目录。可用 `screenSize` 和 `presentFlipInvert` 单独指定分辨率和方向。
-- `preset` 可省略。`pvz-classic` 同时启用经典杂交版性能参数与自动方向修正。
 - 在 `pack.json` 旁放置 `icon.ico` 即可自定义图标，打包器优先选择大尺寸、高色深的图像。没有 ICO 时自动从 EXE 提取，再无图标时使用默认图标。显式指定的 `icon` 相对路径优先级最高，支持 PNG 和 ICO。已放入的图标损坏时会报错。当前图标含 Windows 位图，需提前执行 `python -m pip install Pillow`。
 
 ### 游戏和初始化文件
@@ -38,19 +37,48 @@ app/
 1. 在 `game/` 下直接放 `PlantsVsZombies.exe`、`main.pak`、`bass.dll`、`gdi42.dll` 和 `fonts/` 等运行文件。无需额外套一层 `PvZ/`。工具将目录挂到 `cwd`，省略时用 `exe` 的父目录。这个布局要求 EXE 在 D 盘的游戏目录内。
 2. 将 `a.txt` 放入 `app/overlay/aaa/` 会部署为 `C:\aaa\a.txt`。覆盖规则见下文。两个输入目录根部的空文件 `.gitkeep` 只在 Git 中保留目录结构，打包时会跳过。
 3. [registry.json](../app/registry.json) 顶层直接写数组，格式为下文示例中 `registry` 的值。没有预设时写 `[]`。此布局不接受在 `pack.json` 里重复声明注册表项。
-4. [controls.json](../app/controls.json) 中的开关只接受 JSON 布尔值。删除某个开关或写成 `false` 都会隐藏对应控件。`{}` 会隐藏全部三个控件。新建项目时生成以下初始配置。
+4. 在 [controls.json](../app/controls.json) 定义控件。配置在打包时读取，改动后重新打包。
+
+### 屏幕控件
+
+以下是默认配置。每项只接受 `true` 或 `false`，省略的项视为关闭。`{}` 隐藏所有控件。旧配置请用 `input` 取代 `textInput`，去掉分组和位置字段。
 
 ```json
 {
-  "textInput": true,
-  "wasd": false,
-  "fps": true
+  "fps": true,
+  "wasd": true,
+  "wasdSwitch": true,
+  "input": true,
+  "keyboard": true
 }
 ```
 
-`textInput` 控制右上角的输入按钮，关闭后仍可使用实体键盘。`wasd` 在左下角提供方向键，支持同时按住多个按键，失去焦点时释放。`fps` 控制左上角的帧率显示。两个 JSON 都在构建时读入，修改后需要重新打包。
+`fps` 控制左上角的帧率。右上角从上到下固定为以下三个独立按钮，关闭任一项后其余按钮会自动补位。
 
-本仓库的 `preset` 选用 `pvz-classic`，沿用旧版实测的 WineD3D 单线程提交、Box64 动态翻译和 Gladio 等待与异步刷新设置。其他游戏可省略此项。经典杂交版的注册表预设只适用于该游戏。
+- `keyboard` 显示「键盘」。点开屏幕虚拟键盘后，字母、数字、方向键、Esc、F1–F12 等按键直接发送给游戏。再次点击或按系统返回键可收起。
+- `input` 显示「输入法」。打开独立输入面板，使用手机输入法编辑中文等文字后发送到游戏。
+- `wasdSwitch` 显示「WASD」。点按切换右下角方向键，亮起表示面板可见。`wasd` 单独决定方向键启动时是否显示。
+
+| wasd | wasdSwitch | 启动时的方向键 | 右上角 WASD 按钮 |
+| --- | --- | --- | --- |
+| false | false | 隐藏 | 隐藏 |
+| false | true | 隐藏 | 可点击开启 |
+| true | false | 显示 | 隐藏 |
+| true | true | 显示 | 可点击关闭 |
+
+启动页和游戏页支持随手机翻转切换两个横屏方向，竖持手机时仍保持横屏。虚拟键盘显示在其他游戏控件上方，水平居中。键盘左右留白均取系统报告的两侧安全边距中较大的一侧，再加 8 dp。摄像头换到另一侧时无需重新配置。游戏画面和触控范围保持不变。
+
+WASD 面板与屏幕右侧和底部各留 20 dp。每个方向键为 60 × 60 dp，键间距为 8 dp。虚拟键盘和方向键支持多点触控。打开虚拟键盘会暂时收起方向键，关闭时恢复原状态。隐藏面板、失焦或切后台时会松开按键。
+
+打包版不显示 Winlator 侧栏，返回手势和四指点击都不会调出菜单。游戏进程结束后应用直接退出，启动前的部署错误仍提供重试入口。
+
+### 自动选择运行配置
+
+正常打包无需填写 `preset` 或 `box64`。打包器校验经典杂交版 3.20.1 原始 EXE 的 SHA-256，在 1080×600、工作目录与 EXE 同目录且没有自带 `ddraw.dll` 时，自动使用 [Gladio 直接渲染](48-gles-scene.md) 和 [Box64 scan](59-dual-scan.md)。不会修改游戏 EXE。未命中时使用通用配置，保留作者自带的 DLL。
+
+如需手动指定，显式的 `preset` 会关闭整套自动选择。`pvz-classic` 使用 Wine 内置 DirectDraw，`pvz-classic-gles` 和 [pvz-classic-renderer](35-adreno-atlas.md) 会加入渲染 DLL。[pvz-classic-optimized](32-classic-release.md) 仅适用于指定版本，会修改打包副本中的 EXE。32 位 x86 程序可以显式指定 `box64` 为 `cmp` 或 `scan`。如需恢复内置 Box64，可显式指定 `preset` 并省略 `box64`。
+
+### 打包命令
 
 ```powershell
 python scripts/pack-game.py --validate-only
@@ -60,7 +88,7 @@ python scripts/pack-game.py --variant release
 python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 ```
 
-当前经典杂交版 3.20.1 的发布编号为 `6040011`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040012` 或选择更大的可用编号。
+本仓库经典杂交版 3.20.1 的配置编号为 `6040018`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040019` 或选择更大的可用编号。
 
 ## 首次初始化与版本更新
 
@@ -71,7 +99,7 @@ python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
 | `overlay/` | 写入 C 盘，替换同名文件 | 完全跳过，保留玩家修改，不恢复被删文件，不追加新版预设 |
 | `registry.json` | 游戏启动前预填 | 完全跳过，不重设、不补缺、不追加 |
 | `game/` | 安装完整游戏目录 | 整体替换，包括清除旧版独有、被修改或玩家新增的文件 |
-| `controls.json` | 使用当前开关 | 直接使用新版定义，删除的控件不再出现 |
+| `controls.json` | 使用当前布局 | 直接使用新版定义，删除的控件不再出现 |
 
 首次发布时即使覆盖目录是空的、注册表是 `[]`，后续更新也不会向已有容器补写。普通重启不替换游戏目录。卸载并清除数据或改用新的 `packId` 会创建独立的初始化环境。
 
@@ -177,9 +205,9 @@ my-pack/
 
 经典杂交版通过 `app/registry.json` 在首次安装时设置 `Is3D=1`，并写入当前 WineD3D 显示设备对应的 `Test3D` 缓存（包括二进制 `DisplayGUID`）。更新不会重写这些值，玩家仍可在游戏选项中切换 3D。更换 Wine 版本或显示驱动后需重新验证设备标识和实际画面。
 
-`pvz-classic` 预设使用随包提供的 Gladio 客户端，支持环形缓冲区等待和异步上传。驱动版本参与缓存判断，升级后会重新解压驱动。其他预设继续使用原版 Gladio。客户端源码位于 `gladio/`，重建方法见 `scripts/build-gladio-native.ps1`。
+两种经典预设使用随包提供的 Gladio 客户端，支持环形缓冲区等待和异步上传。优化预设额外启用整包提交。驱动版本参与缓存判断，升级后会重新解压驱动。其他游戏继续使用原版 Gladio。客户端源码位于 `gladio/`，重建方法见 `scripts/build-gladio-native.ps1`。
 
-经典杂交版在软件复制帧和 3D 几何绘制帧上使用相反的垂直方向。默认项目已由 `"preset": "pvz-classic"` 启用自动模式。传统布局可配置 `"runtime": {"presentFlipInvert": "auto"}`。自动模式在 Gladio 上按实际绘制请求判断，3D 帧末尾即使又做了复制仍采用 3D 方向。空帧保持上次方向。其他游戏仍可省略该字段或保留原有布尔值。该选项不改变 Android 屏幕旋转设置，也不强制游戏开启 3D。
+经典杂交版在软件复制帧和 3D 几何绘制帧上使用相反的垂直方向。两种经典预设都启用自动模式。传统布局可配置 `"runtime": {"presentFlipInvert": "auto"}`。自动模式在 Gladio 上按实际绘制请求判断，3D 帧末尾即使又做了复制仍采用 3D 方向。空帧保持上次方向。其他游戏仍可省略该字段或保留原有布尔值。该选项不改变 Android 屏幕旋转设置，也不强制游戏开启 3D。
 
 [传统 C/D 布局下的经典杂交版 3.20.1 示例](examples/classic/pack.json)只包含配置，入口为 `D:/PvZ/PlantsVsZombies.exe`。它还在首次初始化时预填该游戏的 `Test3D` 检测缓存，清除先前记录的 `Additive blend not supported.`。这组值仅针对这个游戏。已有独立安装包的项目请保留自己的 `app.id` 和 `packId`，按需合并 `runtime` 和 `registry`。
 

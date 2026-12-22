@@ -1,0 +1,98 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1454,6 +1454,95 @@
+                     GETED((opcode==0x81)?4:1);
+                     if(opcode==0x81) i64 = F32S; else i64 = F8S;
+ #if STEP >= 2
++                    /* For a 32-bit indexed test, execute a bounded run of the
++                     * zero path inside the CMP. Preserve separate scalar loads,
++                     * source order, the faulting guest IP, and both GPRs at each
++                     * load. The nonzero path and the tail always use normal code. */
++                    if (rex.is32bits && !rex.w && opcode == 0x83 && nextop == 0x7c
++                            && !i64 && wback == x2 && ed == x1 && ninst > 0
++                            && ninst+1 < dyn->size && !BOX64ENV(dynarec_strongmem)
++                            && !BOX64ENV(dynarec_test) && dyn->insts[ninst].x64.gen_flags == X_ZF
++                            && (dyn->insts[ninst].need_nat_flags & NF_EQ)) {
++                        const int top = ninst-1, after = ninst+1;
++                        const int inc = dyn->insts[after].x64.jmp_insts;
++                        const instruction_x64_t *l = &dyn->insts[top].x64;
++                        const instruction_x64_t *m = &dyn->insts[ninst].x64;
++                        const instruction_x64_t *j = &dyn->insts[after].x64;
++                        const uint8_t *p = (const uint8_t*)l->addr;
++                        const uint8_t *q = (const uint8_t*)m->addr;
++                        const uint8_t *b = (const uint8_t*)j->addr;
++                        if (l->size == 3 && p[0] == 0x8d && (p[1]&0xc7) == 4 && p[2] < 64
++                                && (p[2]&7) != 5 && ((p[2]>>3)&7) != 4
++                                && m->size == 5 && m->addr == l->addr+3 && q[0] == 0x83
++                                && q[1] == 0x7c && q[4] == 0 && (q[2]>>6) == 2
++                                && fixedaddress == (int8_t)q[3] && (q[2]&56) == (p[1]&56)
++                                && j->addr == m->addr+5 && j->jmp_cond && inc > after && inc+2 < dyn->size
++                                && dyn->insts[inc].x64.size == 3
++                                && ((j->size == 6 && b[0] == 0x0f && b[1] == 0x84)
++                                    || (j->size == 2 && b[0] == 0x74))) {
++                            const uint8_t *a = (const uint8_t*)dyn->insts[inc].x64.addr;
++                            const int tmpreg = (p[1]>>3)&7, base = q[2]&7;
++                            const int idx = a[1]&7;
++                            if (dyn->insts[inc].x64.size == 3 && a[0] == 0x83 && (a[1]&0xf8) == 0xc0 && a[2] == 1
++                                    && tmpreg != 4 && idx != 4 && tmpreg != idx && base != idx && base != tmpreg
++                                    && (p[2]&7) != tmpreg && ((p[2]>>3)&7) != tmpreg
++                                    && (((p[2]&7) == idx) != (((p[2]>>3)&7) == idx))
++                                    && !dyn->insts[inc].x64.gen_flags && !l->need_before && !l->barrier
++                                    && !m->barrier && !j->barrier && !dyn->insts[top].wfe) {
++                                enum { LANES = 8, EXTRA = 8 + 4*(LANES-1) - 1 };
++                                uint32_t lo = 4096, hi = 0, limit = 0;
++                                int last = inc;
++                                for (int c = inc+1; c+1 < dyn->size && c <= inc+17; c += 2) {
++                                    const instruction_x64_t *test = &dyn->insts[c].x64;
++                                    const instruction_x64_t *branch = &dyn->insts[c+1].x64;
++                                    const uint8_t *u = (const uint8_t*)test->addr;
++                                    if (!test->alive || !branch->alive || test->barrier || branch->barrier
++                                            || test->size != 6 || branch->size != 2 || !branch->jmp_cond
++                                            || test->addr != dyn->insts[c-1].x64.addr + dyn->insts[c-1].x64.size
++                                            || branch->addr != test->addr+6 || u[0] != 0x81 || u[1] != (0xf8 | idx))
++                                        break;
++                                    uint32_t k;
++                                    __builtin_memcpy(&k,u+2,4);
++                                    if (!k || k>4095) break;
++                                    if (u[6] == 0x7e && branch->jmp_insts == top) {
++                                        limit = k;
++                                        last = c+1;
++                                        break;
++                                    }
++                                    if (u[6] != 0x74 || branch->jmp_insts != inc) break;
++                                    if (k < lo) lo = k;
++                                    if (k > hi) hi = k;
++                                }
++                                if (limit >= hi+LANES && lo >= LANES && hi) {
++#if STEP == 3
++                                    int simple = dyn->insts[top].size == 4 && dyn->insts[after].size == 4
++                                            && dyn->insts[inc].size == 4 && dyn->insts[ninst].size == 4*(EXTRA+3);
++                                    for (int c = inc+1; c <= last; ++c)
++                                        simple &= dyn->insts[c].size == 4
++                                                || (c == inc+1 && dyn->insts[c].size == 24);
++                                    if (simple) {
++                                        const int done = dyn->native_size + EXTRA*4;
++                                        CBNZw(x1, done-dyn->native_size);
++                                        CMPSw_U12(TO_NAT(idx), lo-(LANES-1));
++                                        Bcond(cLT, 16);
++                                        SUBw_U12(x3, TO_NAT(idx), hi);
++                                        CMPSw_U12(x3, limit-hi-(LANES-1));
++                                        Bcond(cHI, done-dyn->native_size);
++                                        ADDSw_U12(x3, x2, 4*(LANES-1));
++                                        Bcond(cCS, done-dyn->native_size);
++                                        for (int k = 1; k < LANES; ++k) {
++                                            ADDw_U12(TO_NAT(idx), TO_NAT(idx), 1);
++                                            ADDw_U12(TO_NAT(tmpreg), TO_NAT(tmpreg), 1);
++                                            LDURw_I9(x1, x2, fixedaddress+4*k);
++                                            if (k+1 < LANES) { CBNZw(x1, done-dyn->native_size); }
++                                        }
++                                    } else
++#endif
++                                    { for (int k = 0; k < EXTRA; ++k) { NOP; } }
++                                }
++                            }
++                        }
++                    }
+                     // Keep flag discovery and liveness analysis on the original path.
+                     // CMP Wn, #imm12 sets NZCV without materializing the constant.
+                     // Fall back if any x86 flag needs software or deferred evaluation.

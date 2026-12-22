@@ -1,0 +1,5 @@
+trial,window,offset_ns,duration_ns,trial_map_bytes,trial_samples,trial_overruns,samples,neighbors,pixels,scan,exe_other,wined3d,ddraw,jit_other,box64,libGL,libc,native_other,unresolved
+cold,peak,1052539271,2288897342,8481174,3615,1269,528,168,86,0,140,14,7,32,6,13,59,2,1
+cold,tail,13093486139,5000000000,8481174,3615,1269,1021,0,0,163,511,42,52,193,21,13,19,2,5
+warm,peak,752189219,116651875,33073,3521,1257,17,0,0,0,5,2,6,4,0,0,0,0,0
+warm,tail,12742680931,5000000000,33073,3521,1257,1023,0,0,178,497,35,48,194,28,14,22,3,4

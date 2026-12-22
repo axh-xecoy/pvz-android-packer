@@ -66,6 +66,86 @@ class PackGameTest(unittest.TestCase):
     def write_config(self):
         (self.root / "pack.json").write_text(json.dumps(self.config), encoding="utf-8")
 
+    def test_optional_box64_cmp_is_pinned_and_separate_from_the_game(self):
+        self.check_optional_box64("cmp", "CMP_ARCHIVE", "CMP_ELF")
+
+    def test_optional_box64_scan_is_pinned_and_separate_from_the_game(self):
+        self.check_optional_box64("scan", "SCAN_ARCHIVE", "SCAN_ELF")
+
+    def check_optional_box64(self, variant, archive_attr, elf_attr):
+        stock = self.temp / "stock"
+        stock_doc = packer.stage_pack(packer.validate_pack(self.root), stock)
+        self.assertNotIn("box64Binary", stock_doc["runtime"])
+        self.assertFalse((stock / "assets/packaged/BOX64-LICENSE.txt").exists())
+        self.config["runtime"]["box64"] = variant
+        self.write_config()
+        out = self.temp / variant
+        pack = packer.validate_pack(self.root)
+        doc = packer.stage_pack(pack, out)
+        self.assertEqual(doc["files"], stock_doc["files"])
+        self.assertNotIn("box64Binary", pack.metadata["runtime"])
+        spec = doc["runtime"]["box64Binary"]
+        self.assertEqual(doc["runtime"]["box64"], variant)
+        self.assertEqual(spec["sha256"], getattr(packer.pack_runtime, elf_attr))
+        image = out / "assets/packaged/blobs" / spec["sha256"]
+        self.assertEqual(spec["size"], image.stat().st_size)
+        self.assertEqual(image.read_bytes()[:4], b"\x7fELF")
+        apk = self.temp / (variant + ".apk")
+        def assemble():
+            with zipfile.ZipFile(apk, "w") as z:
+                for f in (out / "assets").rglob("*"):
+                    if f.is_file():
+                        z.write(f, f.relative_to(out).as_posix())
+        assemble()
+        packer.verify_apk(apk, out, doc)
+        with image.open("r+b") as stream:
+            stream.write(b"X")
+        assemble()
+        with self.assertRaisesRegex(ValueError, "asset bytes"):
+            packer.verify_apk(apk, out, doc)
+        image.unlink()
+        assemble()
+        with self.assertRaises(ValueError):
+            packer.verify_apk(apk, out, doc)
+        with patch.object(packer.pack_runtime, archive_attr, "0" * 64):
+            with self.assertRaisesRegex(ValueError, "archive"):
+                packer.validate_pack(self.root)
+        with patch.object(packer.pack_runtime, elf_attr, "0" * 64):
+            with self.assertRaisesRegex(ValueError, "executable"):
+                packer.validate_pack(self.root)
+
+    def test_cmp_custom_id_and_input_guards(self):
+        runtime = packer.pack_runtime
+        package = "org.example.test"
+        image, _ = runtime.cmp_runtime(package)
+        alias = runtime.alias_for(package).encode()
+        self.assertEqual(image.count(alias + b"/lib/ld-linux-aarch64.so.1\0"), 1)
+        self.assertNotIn(runtime.OLD.encode(), image)
+        self.assertEqual(hashlib.sha256(image.replace(alias, runtime.OLD.encode())).hexdigest(), runtime.CMP_ELF)
+        with self.assertRaisesRegex(ValueError, "variant"):
+            runtime.cmp_runtime(package, "../scan")
+        for invalid in ("custom", "../scan", "", None, True):
+            self.config["runtime"]["box64"] = invalid
+            self.write_config()
+            with self.assertRaisesRegex(ValueError, "box64"):
+                packer.validate_pack(self.root)
+        self.config["runtime"]["box64"] = "cmp"
+        self.write_config()
+        pack = packer.validate_pack(self.root)
+        self.config["runtime"]["box64"] = "scan"
+        self.write_config()
+        scan = packer.validate_pack(self.root)
+        x64 = bytearray(self.exe.read_bytes())
+        struct.pack_into("<H", x64, 68, 0x8664)
+        struct.pack_into("<H", x64, 88, 0x20b)
+        self.exe.write_bytes(x64)
+        with self.assertRaisesRegex(ValueError, "32-bit"):
+            packer.stage_pack(pack, self.temp / "changed")
+        with self.assertRaisesRegex(ValueError, "32-bit"):
+            packer.stage_pack(scan, self.temp / "changed-scan")
+        with self.assertRaisesRegex(ValueError, "32-bit"):
+            packer.validate_pack(self.root)
+
     def test_deterministic_stage_and_manifest(self):
         first, second = self.temp / "first", self.temp / "second"
         pack = packer.validate_pack(self.root)
@@ -203,6 +283,89 @@ class PackGameTest(unittest.TestCase):
         self.assertTrue(all("mode" not in item for item in metadata["registry"]))
         defaults = {item["name"]: item["value"] for item in metadata["registry"]}
         self.assertEqual(defaults["FailureReason"], "")
+
+    def test_optimized_preset_requires_exact_exe_and_no_ddraw(self):
+        self.config = {"name": "Classic", "id": "com.winlator", "version": "1.0.0",
+                       "exe": "D:/PvZ/Game.exe", "preset": "pvz-classic-optimized"}
+        self.write_config()
+        (self.root / "registry.json").write_text("[]")
+        (self.root / "controls.json").write_text(json.dumps(packer.DEFAULT_CONTROLS))
+        game = self.root / "game"
+        game.mkdir()
+        source = game / "Game.exe"
+        source.write_bytes(executable_bytes())
+        with self.assertRaisesRegex(ValueError, 'unsupported game EXE'):
+            packer.validate_pack(self.root)
+        collision = game / "DDRAW.DLL"
+        collision.write_bytes(b'custom')
+        with self.assertRaisesRegex(ValueError, 'without ddraw.dll'):
+            packer.validate_pack(self.root)
+        self.assertEqual(collision.read_bytes(), b'custom')
+        collision.unlink()
+        with patch.object(packer.pack_classic, 'ORIGINAL', packer.file_sha256(source)):
+            pack = packer.validate_pack(self.root)
+            self.assertIn(('D', 'PvZ', 'ddraw.dll'), pack.files)
+            source.write_bytes(executable_bytes() + b'changed')
+            with self.assertRaisesRegex(ValueError, 'unsupported game EXE'):
+                packer.stage_pack(pack, self.temp / 'changed')
+
+    def test_renderer_preset_preserves_exe_and_rejects_incompatible_inputs(self):
+        self.check_renderer("pvz-classic-renderer", packer.pack_classic.RENDERER_DLL)
+
+    def test_scene_preset_preserves_exe_and_rejects_incompatible_inputs(self):
+        self.check_renderer("pvz-classic-gles", packer.pack_classic.GLES_DLL)
+
+    def check_renderer(self, preset, expected):
+        self.config = {"name": "Classic", "id": "com.winlator", "version": "1.0.0",
+                       "exe": "D:/PvZ/Game.exe", "preset": preset, "icon": "icon.png"}
+        self.write_config()
+        (self.root / "registry.json").write_text("[]")
+        (self.root / "controls.json").write_text(json.dumps(packer.DEFAULT_CONTROLS))
+        game = self.root / "game"
+        game.mkdir()
+        source = game / "Game.exe"
+        original = executable_bytes() + b"unmodified"
+        source.write_bytes(original)
+        target = self.temp / "renderer"
+        with patch.object(packer.pack_classic, "optimize", side_effect=AssertionError):
+            pack = packer.validate_pack(self.root)
+            doc = packer.stage_pack(pack, target)
+        self.assertEqual(doc["runtime"]["tuning"], preset)
+        blobs = {f["path"]: f["sha256"] for f in doc["files"]}
+        self.assertEqual(blobs["D/PvZ/ddraw.dll"], expected)
+        self.assertEqual((target / "assets/packaged/blobs" / blobs["D/PvZ/Game.exe"]).read_bytes(), original)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertFalse((game / "ddraw.dll").exists())
+        x64 = bytearray(original)
+        struct.pack_into("<H", x64, 68, 0x8664)
+        struct.pack_into("<H", x64, 88, 0x20b)
+        source.write_bytes(x64)
+        with self.assertRaisesRegex(ValueError, "32-bit"):
+            packer.stage_pack(pack, self.temp / "changed")
+        with self.assertRaisesRegex(ValueError, "32-bit"):
+            packer.validate_pack(self.root)
+        source.write_bytes(original)
+        (game / "DDRAW.DLL").write_bytes(b"custom")
+        with self.assertRaisesRegex(ValueError, "without ddraw.dll"):
+            packer.validate_pack(self.root)
+
+    def test_optimized_patch_only_changes_the_staged_copy(self):
+        classic = packer.pack_classic
+        code, dll = classic.modules()
+        self.assertEqual(packer.file_sha256(dll), classic.DLL)
+        original = bytes(0x47a000)
+        with patch.object(classic, 'ORIGINAL', hashlib.sha256(original).hexdigest()):
+            modified = classic.optimize(original)
+            self.assertEqual(len(modified), len(original) + 4096)
+            self.assertEqual(modified[-4096:][:code.stat().st_size], code.read_bytes())
+            self.assertEqual(struct.unpack_from('<I', modified, 696 + 36)[0], 0x60000020)
+            for pos, address, target in ((0x479000, 0x930000, 0xf4d000), (0x112c8d, 0x512c8d, 0xf4d100)):
+                op, delta = struct.unpack_from('<Bi', modified, pos)
+                self.assertEqual((op, address+5+delta), (0xe9, target))
+            with patch.object(classic, 'CODE', '0'*64):
+                with self.assertRaisesRegex(ValueError, 'unsupported classic.bin'):
+                    classic.optimize(original)
+        self.assertFalse(any(original))
 
     def test_global_overlay_maps_to_c_root_independent_of_exe(self):
         overlay = self.root / "overlay"
@@ -382,7 +545,7 @@ class PackGameTest(unittest.TestCase):
         (source / "game/fonts").mkdir()
         (source / "game/fonts/x.ttf").write_bytes(b"font")
         (source / "overlay/a.txt").write_bytes(b"root")
-        controls = {"textInput": False, "wasd": True, "fps": False}
+        controls = {"fps": False, "wasd": True, "wasdSwitch": False, "input": False, "keyboard": True}
         (source / "controls.json").write_text(json.dumps(controls), encoding="utf-8-sig")
         rows = [dict(key=r"HKCU\Software\Game", name="test", type="REG_DWORD", value=1)]
         (source / "registry.json").write_text(json.dumps(rows), encoding="utf-8")
@@ -390,7 +553,7 @@ class PackGameTest(unittest.TestCase):
         doc = packer.stage_pack(pack, self.temp / "compact-staged")
         self.assertEqual(doc["controls"], controls)
         self.assertEqual(doc["layout"], "payload")
-        self.assertEqual(doc["packId"], "game.test")
+        self.assertEqual(doc["packId"], "default")
         self.assertEqual(doc["app"]["versionCode"], 2000002)
         updated = packer.validate_pack(project, "game.test", version="1.1.0")
         self.assertEqual(updated.metadata["app"]["versionCode"], 2002002)
@@ -403,6 +566,61 @@ class PackGameTest(unittest.TestCase):
         (project / "pack.json").unlink()
         self.assertEqual(packer.main(command), 1)
         self.assertEqual(json.loads((source / "controls.json").read_text(encoding="utf-8-sig")), controls)
+
+    def test_compact_auto_runtime_and_stable_container(self):
+        self.config = {"id": "com.xecoy.pvzhe", "name": "Classic", "version": "1.0.0",
+                       "exe": "D:/Game/game.exe", "icon": "icon.png"}
+        self.write_config()
+        game = self.root / "game"
+        game.mkdir()
+        exe = game / "game.exe"
+        exe.write_bytes(executable_bytes())
+        (self.root / "registry.json").write_text("[]")
+        (self.root / "controls.json").write_text(json.dumps(packer.DEFAULT_CONTROLS))
+
+        def validate():
+            return packer.validate_pack(self.root, self.config["id"])
+
+        generic = validate().metadata
+        self.assertEqual(generic["packId"], "default")
+        self.assertNotIn("tuning", generic["runtime"])
+        self.assertNotIn("box64", generic["runtime"])
+        with patch.object(packer.pack_classic, "ORIGINAL", packer.file_sha256(exe)):
+            pack = validate()
+            self.assertEqual(pack.metadata["packId"], generic["packId"])
+            self.assertEqual(pack.metadata["runtime"]["tuning"], packer.pack_classic.GLES)
+            self.assertEqual(pack.metadata["runtime"]["box64"], "scan")
+            wrapper = game / "DDraw.dll"
+            wrapper.write_bytes(b"custom")
+            self.assertEqual(validate().metadata["runtime"], generic["runtime"])
+            wrapper.unlink()
+            self.config.update(preset="pvz-classic", packId="existing-id")
+            self.write_config()
+            manual = validate().metadata
+            self.assertEqual(manual["packId"], "existing-id")
+            self.assertEqual(manual["runtime"]["tuning"], "pvz-classic")
+            self.assertNotIn("box64", manual["runtime"])
+            exe.write_bytes(executable_bytes() + b"changed")
+            with self.assertRaisesRegex(packer.PackError, "EXE changed"):
+                packer.stage_pack(pack, self.temp / "changed")
+
+    def test_five_independent_controls(self):
+        keys = ("fps", "wasd", "wasdSwitch", "input", "keyboard")
+        self.assertEqual(packer.DEFAULT_CONTROLS, dict.fromkeys(keys, True))
+        for mask in range(32):
+            flags = {key: bool(mask & (1 << i)) for i, key in enumerate(keys)}
+            with self.subTest(flags=flags):
+                self.assertEqual(packer.controls_config(flags), flags)
+                self.assertEqual(packer.controls_config({k: True for k in keys if flags[k]}), flags)
+
+    def test_invalid_control_switches(self):
+        for key in packer.DEFAULT_CONTROLS:
+            for value in (None, "false", 0, 1, [], {}):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(packer.PackError, key):
+                    packer.controls_config({key: value})
+        for key in ("textInput", "keybord", "left", "right", "wasdPad"):
+            with self.subTest(key=key), self.assertRaisesRegex(packer.PackError, key):
+                packer.controls_config({key: True})
 
     def test_app_rejects_invalid_definitions(self):
         self.config = {"id": "com.winlator", "name": "游戏", "version": "1.0.0", "exe": "D:/Game/game.exe"}
@@ -417,10 +635,10 @@ class PackGameTest(unittest.TestCase):
                 packer.validate_pack(self.root)
         (source / "controls.json").write_text("{}", encoding="utf-8")
         self.assertEqual(packer.validate_pack(self.root).metadata["controls"],
-                         {"wasd": False, "textInput": False, "fps": False})
+                         dict.fromkeys(packer.DEFAULT_CONTROLS, False))
         (source / "controls.json").write_text('{"wasd":true}', encoding="utf-8")
         self.assertEqual(packer.validate_pack(self.root).metadata["controls"],
-                         {"wasd": True, "textInput": False, "fps": False})
+                         {**dict.fromkeys(packer.DEFAULT_CONTROLS, False), "wasd": True})
         self.config["registry"] = []
         self.write_config()
         with self.assertRaisesRegex(packer.PackError, "registry"):

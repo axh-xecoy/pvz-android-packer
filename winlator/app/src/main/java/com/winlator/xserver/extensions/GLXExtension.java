@@ -56,6 +56,9 @@ public class GLXExtension extends Extension {
     /** 供性能采样线程取用（GL 请求统计由 gladio 原生层累计） */
     public static volatile GLXExtension instance;
 
+    public static native long openScene(String path);
+    public static native void closeScene(long ticket);
+
     private static abstract class ClientOpcodes {
         private static final byte CREATE_GL_CONTEXT = 1;
         private static final byte DESTROY_GL_CONTEXT = 2;

@@ -21,6 +21,7 @@ import zlib
 
 import pe_icon
 import pack_android
+import pack_classic
 import pack_output
 import pack_runtime
 import pack_signing
@@ -28,7 +29,7 @@ import pack_signing
 
 APP_ID = "com.winlator"
 PROFILE = "wined3d-gladio"
-DEFAULT_CONTROLS = {"textInput": True, "wasd": False, "fps": True}
+DEFAULT_CONTROLS = {"fps": True, "wasd": True, "wasdSwitch": True, "input": True, "keyboard": True}
 PACK_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,95}")
 SEMVER = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -52,6 +53,7 @@ class Pack:
     metadata: dict
     icon: Path | None
     files: dict
+    auto_classic: bool = False
 
 
 def closed_object(value, location, required, optional=()):
@@ -224,7 +226,7 @@ def controls_config(values):
     for key, value in values.items():
         if type(value) is not bool:
             raise PackError(f"controls.json: {key} must be a boolean")
-    # The file describes the complete current layout. Removing a key hides it.
+    # Missing controls are off. The pad and its toggle are independent.
     return {key: values.get(key, False) for key in DEFAULT_CONTROLS}
 
 
@@ -282,6 +284,7 @@ def validate_pe(path):
             or not 1 <= sections <= 96 or not flags & 2 or flags & 0x2000
             or offset + 24 + opt_size + sections * 40 > size):
         raise PackError(f"launch.exe must be a valid x86/x64 executable PE (not a DLL): {path}")
+    return machine
 
 
 def read_icon(path):
@@ -377,22 +380,22 @@ def project_config(root):
         return config
 
     closed_object(config, "pack.json", ("id", "name", "exe"),
-                  ("packId", "version", "versionCode", "icon", "cwd", "preset", "screenSize", "presentFlipInvert"))
+                  ("packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert"))
     package = safe_text(config["id"], "id")
     app = {key: config[key] for key in ("id", "name", "icon", "versionCode") if key in config}
     if "version" in config:
         app["versionName"] = config["version"]
     runtime = {}
     if "preset" in config:
-        if config["preset"] != "pvz-classic":
-            raise PackError("unknown preset (expected pvz-classic)")
-        runtime.update(tuning="pvz-classic", presentFlipInvert="auto")
-    for key in ("screenSize", "presentFlipInvert"):
+        if config["preset"] not in ("pvz-classic", pack_classic.PRESET, pack_classic.RENDERER, pack_classic.GLES):
+            raise PackError("unknown preset (expected pvz-classic, pvz-classic-optimized, pvz-classic-renderer or pvz-classic-gles)")
+        runtime.update(tuning=config["preset"], presentFlipInvert="auto")
+    for key in ("screenSize", "presentFlipInvert", "box64"):
         if key in config:
             runtime[key] = config[key]
     return {
         "layout": "payload",  # Internal deployment policy, independent of host directory names.
-        "packId": config.get("packId", package.lower()),
+        "packId": config.get("packId", "default"),
         "app": app,
         "launch": {key: config[key] for key in ("exe", "cwd") if key in config},
         "runtime": runtime,
@@ -436,7 +439,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         raise PackError("launch.exe must point to a packaged .exe file")
     # Check canonical disk spelling too, so case-insensitive lookup cannot change quoting semantics.
     drive_parts(windows_path(exe), "launch.exe")
-    validate_pe(files[exe])
+    machine = validate_pe(files[exe])
     icon_source = icon.relative_to(root).as_posix() if icon is not None else game_icon(files[exe])[1]
     cwd = exe[:-1]
     if "cwd" in launch:
@@ -466,14 +469,28 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         metadata["controls"] = raw["controls"]
     if overlays:
         metadata["overlays"] = ["/".join(parts) for parts in sorted(overlays)]
+    auto_classic = False
     if "runtime" in raw:
-        runtime = closed_object(raw["runtime"], "runtime", (), ("profile", "screenSize", "presentFlipInvert", "tuning"))
+        runtime = closed_object(raw["runtime"], "runtime", (), ("profile", "screenSize", "presentFlipInvert", "tuning", "box64"))
+        # Only select the tested combination for a matching original game.
+        # A bundled DirectDraw wrapper or explicit tuning belongs to the author.
+        if (mount is not None and machine == 0x14c and "tuning" not in runtime and
+                runtime.get("screenSize", "1080x600") == "1080x600" and exe[:-1] == cwd and
+                not any(name_key(p.name) == "ddraw.dll" for p in files[exe].parent.iterdir()) and
+                file_sha256(files[exe]) == pack_classic.ORIGINAL):
+            auto_classic = True
+            runtime = {"tuning": pack_classic.GLES, "box64": "scan", "presentFlipInvert": "auto", **runtime}
         if runtime.get("profile", PROFILE) != PROFILE:
             raise PackError(f"runtime.profile must be {PROFILE}")
         metadata["runtime"] = {"profile": PROFILE}
+        if "box64" in runtime:
+            if runtime["box64"] not in pack_runtime.BOX64_VARIANTS or machine != 0x14c:
+                raise PackError('box64 must be "cmp" or "scan" with a 32-bit x86 executable')
+            pack_runtime.cmp_runtime(app["id"], runtime["box64"])
+            metadata["runtime"]["box64"] = runtime["box64"]
         if "tuning" in runtime:
-            if runtime["tuning"] not in ("default", "pvz-classic"):
-                raise PackError("runtime.tuning must be default or pvz-classic")
+            if runtime["tuning"] not in ("default", "pvz-classic", pack_classic.PRESET, pack_classic.RENDERER, pack_classic.GLES):
+                raise PackError("unknown runtime.tuning")
             metadata["runtime"]["tuning"] = runtime["tuning"]
         if 'presentFlipInvert' in runtime:
             if type(runtime['presentFlipInvert']) is not bool and runtime['presentFlipInvert'] != 'auto':
@@ -485,7 +502,21 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
             if not match or max(map(int, match.groups())) > 8192:
                 raise PackError("runtime.screenSize must be WIDTHxHEIGHT with each dimension in 1..8192")
             metadata["runtime"]["screenSize"] = screen
-    return Pack(metadata, icon, files)
+    tuning = metadata.get('runtime', {}).get('tuning')
+    if tuning in (pack_classic.PRESET, pack_classic.RENDERER, pack_classic.GLES):
+        dll = exe[:-1] + ('ddraw.dll',)
+        key = tuple(map(name_key, dll))
+        if (mount is None or exe[:-1] != cwd or key in file_index or key in dirs
+                or any(name_key(p.name) == 'ddraw.dll' for p in files[exe].parent.iterdir())):
+            raise PackError(f"{tuning} requires a dedicated game directory without ddraw.dll")
+        if tuning in (pack_classic.RENDERER, pack_classic.GLES):
+            if machine != 0x14c:
+                raise PackError(f"{tuning} requires a 32-bit x86 executable")
+            files[dll] = pack_classic.renderer_module(tuning)
+        else:
+            pack_classic.verify(file_sha256(files[exe]), pack_classic.ORIGINAL, 'game EXE')
+            files[dll] = pack_classic.modules()[1]
+    return Pack(metadata, icon, files, auto_classic)
 
 
 def android_string(text):
@@ -500,6 +531,10 @@ def stage_pack(pack, generated):
     blobs.mkdir(parents=True)
     manifest = []
     app = dict(pack.metadata["app"])
+    tuning = pack.metadata.get('runtime', {}).get('tuning')
+    optimized = tuning == pack_classic.PRESET
+    renderer = tuning in (pack_classic.RENDERER, pack_classic.GLES)
+    box64_variant = pack.metadata.get("runtime", {}).get("box64")
     icon_data = None
     for parts, source in sorted(pack.files.items(), key=lambda item: "/".join(item[0])):
         # Keep Windows names in JSON. AGP's ZIP writer can omit the UTF-8 flag
@@ -515,9 +550,24 @@ def stage_pack(pack, generated):
                 digest.update(data)
                 size += len(data)
         if windows_path(parts) == pack.metadata["launch"]["exe"]:
-            validate_pe(dest)
+            machine = validate_pe(dest)
+            if pack.auto_classic and digest.hexdigest() != pack_classic.ORIGINAL:
+                raise PackError("auto-detected EXE changed while staging")
+            if box64_variant and machine != 0x14c:
+                raise PackError(f'Box64 {box64_variant} requires a 32-bit x86 executable')
+            if renderer and machine != 0x14c:
+                raise PackError(f"{tuning} requires a 32-bit x86 executable")
             if pack.icon is None:
                 icon_data, app["icon"] = game_icon(dest)
+            if optimized:
+                data = pack_classic.optimize(dest.read_bytes())
+                dest.write_bytes(data)
+                size, digest = len(data), hashlib.sha256(data)
+        elif optimized and source == pack_classic.MODULES / 'ddraw.dll':
+            pack_classic.verify(digest.hexdigest(), pack_classic.DLL, 'ddraw.dll')
+        elif renderer and source == pack_classic.renderer_spec(tuning)[0]:
+            if digest.hexdigest() != pack_classic.renderer_spec(tuning)[1]:
+                raise PackError(f"{tuning}: renderer DLL changed while staging")
         sha256 = digest.hexdigest()
         blob = blobs / sha256
         if blob.exists():
@@ -528,6 +578,13 @@ def stage_pack(pack, generated):
             dest.rename(blob)
         manifest.append({"path": "/".join(parts), "sha256": sha256, "size": size})
     document = {**pack.metadata, "app": app, "files": manifest}
+    if box64_variant:
+        image, notice = pack_runtime.cmp_runtime(app["id"], box64_variant)
+        digest = hashlib.sha256(image).hexdigest()
+        (blobs / digest).write_bytes(image)
+        (assets / "BOX64-LICENSE.txt").write_bytes(notice)
+        document["runtime"] = {**pack.metadata["runtime"],
+                               "box64Binary": {"size": len(image), "sha256": digest}}
     (assets / "pack.json").write_bytes((json.dumps(document, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     values = generated / "res" / "values"
     icons = generated / "res" / "drawable-nodpi"
@@ -548,6 +605,11 @@ def stage_pack(pack, generated):
 def verify_apk(apk, generated, document, runtime_hashes=None):
     pack_asset = "assets/packaged/pack.json"
     expected = {"assets/packaged/blobs/" + item["sha256"]: item for item in document["files"]}
+    if document.get("runtime", {}).get("box64") in pack_runtime.BOX64_VARIANTS:
+        binary = document["runtime"]["box64Binary"]
+        expected["assets/packaged/blobs/" + binary["sha256"]] = binary
+        expected["assets/packaged/BOX64-LICENSE.txt"] = {
+            "sha256": pack_runtime.CMP_LICENSE, "size": (generated / "assets/packaged/BOX64-LICENSE.txt").stat().st_size}
     with zipfile.ZipFile(apk) as archive:
         if (archive.namelist().count(pack_asset) != 1
                 or archive.read(pack_asset) != (generated / pack_asset).read_bytes()):

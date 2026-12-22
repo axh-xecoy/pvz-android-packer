@@ -120,6 +120,9 @@ RingBuffer* RingBuffer_create(int shmFd, uint32_t bufferSize) {
     ring->bufferSize = bufferSize;
 
     RingBuffer_setStatus(ring, RING_STATUS_IDLE);
+#ifdef PVZ_PACKET_MODE
+    RingBuffer_setStatus(ring, RING_STATUS_PACKET_MODE);
+#endif
     return ring;
 }
 

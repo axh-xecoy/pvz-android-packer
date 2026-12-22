@@ -1,0 +1,50 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -1489,7 +1489,7 @@
+                                     && (((p[2]&7) == idx) != (((p[2]>>3)&7) == idx))
+                                     && !dyn->insts[inc].x64.gen_flags && !l->need_before && !l->barrier
+                                     && !m->barrier && !j->barrier && !dyn->insts[top].wfe) {
+-                                enum { LANES = 8, EXTRA = 8 + 4*(LANES-1) - 1 };
++                                enum { GROUP = 8, LANES = GROUP + 1, EXTRA = 13 + 4*GROUP + 3 };
+                                 uint32_t lo = 4096, hi = 0, limit = 0;
+                                 int last = inc;
+                                 for (int c = inc+1; c+1 < dyn->size && c <= inc+17; c += 2) {
+@@ -1523,19 +1523,31 @@
+                                     if (simple) {
+                                         const int done = dyn->native_size + EXTRA*4;
+                                         CBNZw(x1, done-dyn->native_size);
+-                                        CMPSw_U12(TO_NAT(idx), lo-(LANES-1));
+-                                        Bcond(cLT, 16);
++                                        /* Select one contiguous interval before the first
++                                         * exception or after the last. A negative index,
++                                         * a short tail or an address wrap falls back. */
++                                        CMPSw_U12(TO_NAT(idx), lo - GROUP);
++                                        Bcond(cCC, 24);
+                                         SUBw_U12(x3, TO_NAT(idx), hi);
+-                                        CMPSw_U12(x3, limit-hi-(LANES-1));
+-                                        Bcond(cHI, done-dyn->native_size);
+-                                        ADDSw_U12(x3, x2, 4*(LANES-1));
+-                                        Bcond(cCS, done-dyn->native_size);
++                                        CMPSw_U12(x3, limit - hi - GROUP);
++                                        Bcond(cHI, done - dyn->native_size);
++                                        MOVZw(x3, limit);
++                                        B(8);
++                                        MOVZw(x3, lo - 1);
++                                        SUBw_REG(x4, x3, TO_NAT(idx));
++                                        ADDSw_REG_LSL(x4, x2, x4, 2);
++                                        Bcond(cCS, done - dyn->native_size);
++                                        SUBw_U12(x3, x3, GROUP);
++                                        const int again = dyn->native_size;
+                                         for (int k = 1; k < LANES; ++k) {
+                                             ADDw_U12(TO_NAT(idx), TO_NAT(idx), 1);
+                                             ADDw_U12(TO_NAT(tmpreg), TO_NAT(tmpreg), 1);
+                                             LDURw_I9(x1, x2, fixedaddress+4*k);
+-                                            if (k+1 < LANES) { CBNZw(x1, done-dyn->native_size); }
++                                            CBNZw(x1, done-dyn->native_size);
+                                         }
++                                        ADDw_U12(x2, x2, 4*GROUP);
++                                        CMPSw_REG(TO_NAT(idx), x3);
++                                        Bcond(cLS, again - dyn->native_size);
+                                     } else
+ #endif
+                                     { for (int k = 0; k < EXTRA; ++k) { NOP; } }

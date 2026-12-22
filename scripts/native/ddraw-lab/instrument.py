@@ -3,7 +3,13 @@ from pathlib import Path
 import argparse
 
 
-def instrument(root, batch=False):
+def instrument(root, batch=False, profile=False, capture=False, resident=False, direct=False):
+    if direct and not resident:
+        raise ValueError("--direct requires --resident")
+    if resident and not capture:
+        raise ValueError("--resident requires --capture")
+    if capture and not batch:
+        raise ValueError("--capture requires --batch for the ordering barriers")
     edits = {}
 
     def replace(filename, old, new):
@@ -108,6 +114,49 @@ struct d3d_device
     if batch:
         from batch import add_batch
         add_batch(root, edits, replace)
+    if capture:
+        for filename in ("capture.inc", "packet.h"):
+            edits[root / filename] = Path(__file__).with_name(filename).read_text(encoding="utf-8")
+        replace("ddraw_private.h", "void sprite_flush(void);",
+                "void sprite_flush(void);\nextern BOOL capture_requested;\nvoid capture_flip(void);")
+        device('#include "atlas.inc"', '#include "capture.inc"\n#include "atlas.inc"')
+        device("    if (lab.batch && sprite_queue(",
+               "    if (recording_frame) capture_draw(device, primitive_type, fvf, vertices, vertex_count, stride);\n"
+               "    if (lab.batch && sprite_queue(")
+        replace("atlas.inc", "    if (!queued) return;",
+                "    if (recording_frame) ++packet.barrier;\n    if (!queued) return;")
+        replace("readback.inc", "    lab.batch = mode",
+                "    capture_requested = mode == 'k';\n    if (capture_requested) mode = '7';\n    lab.batch = mode")
+        marker = "hr = ddraw_surface_update_frontbuffer(dst_impl, NULL, FALSE, ddraw_swap_interval_from_flags(flags));"
+        replace("surface.c", marker, "{\n        " + marker + "\n        if (SUCCEEDED(hr)) capture_flip();\n    }")
+    if resident:
+        for filename in ("live.h", "producer.inc"):
+            edits[root / filename] = Path(__file__).with_name(filename).read_text(encoding="utf-8")
+        device('#include "capture.inc"', '#define TL_LIVE\n#include "capture.inc"')
+        replace("ddraw_private.h", "    UINT sprite_stamp;", "    UINT sprite_stamp, live_stamp;")
+        replace("ddraw_private.h", "extern BOOL capture_requested;", """extern BOOL capture_requested;
+extern UINT live_mode;
+void live_reference(struct ddraw_surface *s, const RECT *r, DWORD flags);
+void live_close(void);""")
+        for which in ("default", "draw"):
+            head = f"static inline struct wined3d_texture *ddraw_surface_get_{which}_texture(struct ddraw_surface *surface, unsigned int flags)\n{{"
+            replace("ddraw_private.h", head, head + "\n    if (flags & DDRAW_SURFACE_WRITE) surface->live_stamp = 0;")
+        replace("atlas.inc", "    if (!s->sprite_stamp) return;",
+                "    s->live_stamp = 0;\n    if (!s->sprite_stamp) return;")
+        replace("readback.inc", "    capture_requested = mode == 'k';",
+                "    live_mode = mode == 'l' ? 1 : mode == 'm' ? 2 : 0;\n"
+                "    if (live_mode) mode = '7';\n    capture_requested = mode == 'k';")
+        replace("surface.c", "        if (lab_lock(surface, rect, flags))",
+                "        if (live_mode == 1) live_reference(surface, rect, flags);\n"
+                "        if (lab_lock(surface, rect, flags))")
+        replace("readback.inc", "    if (handler) RemoveVectoredExceptionHandler(handler);",
+                "    live_close();\n    if (handler) RemoveVectoredExceptionHandler(handler);")
+    if direct:
+        from direct import add_direct
+        add_direct(root, edits, replace)
+    if profile:
+        from frame_profile import add_profile
+        add_profile(root, edits)
     for path, text in edits.items():
         path.write_text(text, encoding="utf-8")
 
@@ -116,5 +165,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ddraw", type=Path)
     parser.add_argument("--batch", action="store_true")
+    parser.add_argument("--profile", action="store_true", help="Measure time inside the D3D7/DirectDraw boundary")
+    parser.add_argument("--capture", action="store_true", help="With --batch, k records three frames without texture data")
+    parser.add_argument("--resident", action="store_true", help="With --batch --capture, enable private live texture tests")
+    parser.add_argument("--direct", action="store_true", help="Diagnostic synchronous ARM64 scene return")
     args = parser.parse_args()
-    instrument(args.ddraw, args.batch)
+    instrument(args.ddraw, args.batch, args.profile, args.capture, args.resident, args.direct)

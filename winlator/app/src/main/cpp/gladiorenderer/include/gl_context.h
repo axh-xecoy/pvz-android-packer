@@ -21,6 +21,7 @@ typedef struct GLContext {
     bool running;
     bool enableBgraPack;
     bool enableBgraStream;
+    bool safeBgraUploads;
     ArrayBuffer inputBuffer;
     ArrayBuffer outputBuffer;
 
@@ -41,7 +42,15 @@ extern GLXContext* createGLXContext(JNIEnv* env, int contextId, GLXContext* shar
 extern void destroyGLXContext(GLXContext* glxContext);
 extern void readCommandBuffer(GLContext* context);
 extern void readVertexArrayElement(GLContext* context, int arrayIdx, int elementIdx);
-extern bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount, void** outIndices, GLenum indexType, int trimFirst, bool allowBgraGroup);
+/* Only non-indexed, non-instanced DrawArrays may group inline colors. */
+typedef struct BgraDrawState {
+    bool restore;
+    GLuint slots[2];
+    GLfloat saved[2][4];
+    GLint enabled[2];
+} BgraDrawState;
+extern bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount, void** outIndices, GLenum indexType, int trimFirst, BgraDrawState* colors);
+extern void restoreBgraColors(const BgraDrawState* colors);
 extern const char* getGLExtensions(int* numExtensions);
 
 /* 性能采样：把一次 draw 拆成「着色器更新 / 顶点数组搬运 / 真正 glDraw」三段计时 */
@@ -59,8 +68,6 @@ extern void glPerfSub(int idx, unsigned long long nanos);
 extern void glPerfCount(int idx, unsigned long long n);
 /* 3D 渲染目标（带深度附件）出现次数：判断 3D 加速是否真的在用 */
 extern void glNoteDepthTarget(void);
-/* 本次 draw 顶点数组数据的起始顶点索引（新格式为 0；-1 表示沿用请求里的 first） */
-extern int glVertexArrayBaseFirst(void);
 
 extern pthread_mutex_t glx_context_mutex;
 

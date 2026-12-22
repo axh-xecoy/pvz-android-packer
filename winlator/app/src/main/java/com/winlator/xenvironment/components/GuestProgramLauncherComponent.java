@@ -27,6 +27,11 @@ import java.util.List;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String guestExecutable;
+    private boolean cmpBox64;
+
+    public void setCmpBox64(boolean enabled) {
+        cmpBox64 = enabled;
+    }
     private static int pid = -1;
     private static long generation;
     private EnvVars envVars;
@@ -128,6 +133,13 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         // 正常情况下 Provisioner 已把 box64 的 PT_INTERP 改写到当前包路径，可直接 exec。
         // 若补丁没打上（例如 rootfs 不完整），退回用 rootfs loader 显式拉起。
         File box64File = new File(rootDir, "/usr/local/bin/box64");
+        if (cmpBox64) {
+            File dir = new File(environment.getContext().getFilesDir(), com.pvzhe.hybrid.GameProfile.CMP_DIRECTORY);
+            box64File = new File(dir, "box64");
+            if (!box64File.isFile() || !box64File.canExecute()) throw new IllegalStateException("Missing Box64 CMP");
+            envVars.put("PATH", dir.getAbsolutePath() + ":" + envVars.get("PATH"));
+            envVars.put("BOX64_DYNAREC_SEP", "1");
+        }
         File loaderFile = new File(rootDir, "/ld.so");
         String command = box64File.getPath() + " " + guestExecutable;
         // The separate relocation test APK already has a package-specific PT_INTERP.

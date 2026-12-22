@@ -7,13 +7,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import com.winlator.xserver.extensions.GLXExtension;
 
 /**
- * 左上角帧率角标。
+ * 帧率角标。
  *
  * 数字来源是 gladio 服务端的“累计上屏次数”（SwapDisplayBuffers），也就是
  * 游戏真正把一帧交出来的次数 —— 不是合成线程的刷新率，也不是估算值。
@@ -24,34 +23,25 @@ import com.winlator.xserver.extensions.GLXExtension;
  * 所以这个标记只能作为参考（用户已用浓雾关卡确认 3D 效果确实生效）。
  */
 public class RenderModeBadge {
-    private static volatile boolean running;
-    private static TextView badge;
+    private volatile boolean running;
+    private TextView badge;
 
-    public static void start(Activity activity, FrameLayout rootView) {
-        if (running || rootView == null) return;
+    public TextView start(Activity activity) {
+        if (running) return badge;
         running = true;
 
         Handler handler = new Handler(Looper.getMainLooper());
-        handler.post(() -> {
-            badge = new TextView(activity);
-            badge.setText("-- fps");
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            badge.setTextColor(Color.WHITE);
-            badge.setGravity(Gravity.CENTER);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#80000000"));
-            bg.setCornerRadius(dp(activity, 4));
-            badge.setBackground(bg);
-            badge.setAlpha(0.9f);
-            badge.setPadding(dp(activity, 7), dp(activity, 2), dp(activity, 7), dp(activity, 2));
-
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-            lp.gravity = Gravity.TOP | Gravity.START;
-            lp.leftMargin = dp(activity, 6);
-            lp.topMargin = dp(activity, 6);
-            rootView.addView(badge, lp);
-        });
+        badge = new TextView(activity);
+        badge.setText("-- fps");
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        badge.setTextColor(Color.WHITE);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#80000000"));
+        bg.setCornerRadius(dp(activity, 4));
+        badge.setBackground(bg);
+        badge.setAlpha(0.9f);
+        badge.setPadding(dp(activity, 7), dp(activity, 2), dp(activity, 7), dp(activity, 2));
 
         Thread t = new Thread(() -> {
             long lastCount = -1;
@@ -95,9 +85,11 @@ public class RenderModeBadge {
         }, "pvzhe-fps");
         t.setPriority(Thread.MIN_PRIORITY);
         t.start();
+        return badge;
     }
 
-    public static void stop() {
+    public void stop() {
+        badge = null;
         running = false;
     }
 

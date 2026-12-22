@@ -1,4 +1,5 @@
 #include "gl_context.h"
+#include "scene_channel.h"
 #include "bgra_stream.h"
 #include "gl_renderer.h"
 #include "gl_dsa.h"
@@ -151,12 +152,6 @@ void glPerfCount(int idx, unsigned long long n) {
    3D 渲染路径真的在跑的硬证据，可以拿来做界面上可见的差异标记。 */
 static volatile unsigned long long g_depthTargets = 0;
 
-/* 本次 draw 的顶点数组数据从哪个顶点索引开始：
-   -1 = 未知/沿用请求里的 first（旧格式，数据从顶点 0 开始）
-    0 = 新格式（客户端只发 [first, first+count)，数据从 first 开始） */
-static int g_vaBaseFirst = -1;
-
-int glVertexArrayBaseFirst(void) { return g_vaBaseFirst; }
 
 void glNoteDepthTarget(void) { g_depthTargets++; }
 
@@ -378,6 +373,9 @@ static void* requestHandlerThread(void* param) {
                     eglMakeCurrent(eglGetDisplay(EGL_DEFAULT_DISPLAY), EGL_NO_SURFACE, EGL_NO_SURFACE, glxContext->eglContext);
                     context->glxContext = glxContext;
                     currentRenderer = &glxContext->renderer;
+                    // Ask the current host GLES context, not the guest renderer string.
+                    const char* renderer = (const char*)glGetString(GL_RENDERER);
+                    context->safeBgraUploads = renderer && strstr(renderer, "Adreno");
                     GLRenderer_resetFrameCount(currentRenderer);
                 }
 
@@ -595,6 +593,7 @@ void destroyGLXContext(GLXContext* context) {
     GLClientState_destroy(&context->renderer.clientState);
     EGLDisplay eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, context->eglContext);
+    scene_destroy(context->eglContext);
     GLRenderer_destroy(&context->renderer);
     MEMFREE(context->renderer.hostCachePath);
     eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -755,11 +754,45 @@ typedef struct BgraUploadGroup {
     size_t destination;
     bool packed;
     bool stream;
+    bool solid;
     uint8_t packedOffsets[VERTEX_ATTRIB_COUNT];
 } BgraUploadGroup;
 
+/* Scan the validated interleaved BGRA packet in place. For constant fields
+ * only the two generic attribute values need channel conversion. */
+static bool bindSolidColors(const BgraUploadGroup* group, const unsigned char* raw,
+                             GLsizei count, BgraDrawState* draw) {
+    GLClientState* state = &currentRenderer->clientState;
+    if (!group->stream || state->arbProgram[0] || group->count != 2) return false;
+    GLVertexArrayObject* vao = state->vao;
+    GLuint* slots = draw->slots;
+    const unsigned char* colors[2];
+    int n = 0;
+    for (int i = 0; i < vao->maxEnabledAttribs; ++i) {
+        const GLVertexAttrib* attr = &vao->attribs[i];
+        if (attr->state != VERTEX_ATTRIB_ENABLED) continue;
+        if (n >= 2 || attr->size != GL_BGRA || i >= MAX_GENERIC_VERTEX_ATTRIBS) return false;
+        const unsigned char* color = raw + (uintptr_t)attr->pointer;
+        if (!isSolidBgraField(color, group->stride, count)) return false;
+        slots[n] = i;
+        colors[n++] = color;
+    }
+    if (n != 2) return false;
+    for (int j = 0; j < n; ++j) {
+        glGetVertexAttribiv(slots[j], GL_VERTEX_ATTRIB_ARRAY_ENABLED, &draw->enabled[j]);
+        glGetVertexAttribfv(slots[j], GL_CURRENT_VERTEX_ATTRIB, draw->saved[j]);
+    }
+    for (int j = 0; j < n; ++j) {
+        const unsigned char* c = colors[j];
+        glDisableVertexAttribArray(slots[j]);
+        glVertexAttrib4f(slots[j], c[2] / 255.f, c[1] / 255.f, c[0] / 255.f, c[3] / 255.f);
+    }
+    draw->restore = true;
+    return true;
+}
+
 static bool prepareBgraUploadGroup(GLContext* context, int drawCount, int first,
-                                   BgraUploadGroup* group) {
+                                   BgraUploadGroup* group, BgraDrawState* colors) {
     GLClientState* clientState = &currentRenderer->clientState;
     ArrayBuffer cursor = context->inputBuffer;
     const void* firstPayload = NULL;
@@ -838,6 +871,10 @@ static bool prepareBgraUploadGroup(GLContext* context, int drawCount, int first,
        field. In particular, never unsynchronize indexed or instanced draws. */
     group->stream = context->enableBgraStream && !group->packed && packChecks == BGRA_PACK_CHECKED &&
                     commonStride == 32 && destination + commonBytes <= BGRA_STREAM_SIZE;
+    group->count = bgraCount;
+    group->stride = commonStride;
+    group->solid = context->safeBgraUploads && bindSolidColors(group, firstPayload, drawCount, colors);
+    if (group->solid) return true;
     if (group->packed) {
         const unsigned char* source = firstPayload;
         for (int vertex = 0; vertex < drawCount; vertex++) {
@@ -870,12 +907,17 @@ static bool prepareBgraUploadGroup(GLContext* context, int drawCount, int first,
         group->stride = commonStride;
         group->destination = (size_t)destination;
     }
-    group->count = bgraCount;
     return true;
 }
 
-bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount, void** outIndices, GLenum indexType, int trimFirst, bool allowBgraGroup) {
-    g_vaBaseFirst = trimFirst;
+void restoreBgraColors(const BgraDrawState* draw) {
+    for (int j = 0; j < 2; ++j) {
+        glVertexAttrib4fv(draw->slots[j], draw->saved[j]);
+        if (draw->enabled[j]) glEnableVertexAttribArray(draw->slots[j]);
+    }
+}
+
+bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount, void** outIndices, GLenum indexType, int trimFirst, BgraDrawState* colors) {
     if (indexType != GL_NONE) {
         if (GLBuffer_getBound(GL_ELEMENT_ARRAY_BUFFER)) {
             *outIndices = (void*)(uint64_t)ArrayBuffer_getInt(&context->inputBuffer);
@@ -886,11 +928,16 @@ bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount,
     if (ArrayBuffer_available(&context->inputBuffer) == 0) return false;
     bool meshCreated = false;
     BgraUploadGroup group;
-    int groupPerfOn = allowBgraGroup && indexType == GL_NONE && glPerfEnabled();
+    int groupPerfOn = colors && indexType == GL_NONE && glPerfEnabled();
     unsigned long long groupStart = groupPerfOn ? glPerfNow() : 0;
-    bool grouped = allowBgraGroup && indexType == GL_NONE &&
-                   prepareBgraUploadGroup(context, drawCount, trimFirst, &group);
+    bool grouped = colors && indexType == GL_NONE &&
+                   prepareBgraUploadGroup(context, drawCount, trimFirst, &group, colors);
     if (grouped && groupPerfOn) glPerfSub(3, glPerfNow() - groupStart);
+    if (grouped && group.solid) {
+        // The group parser verified all inline attributes and the exact packet end.
+        context->inputBuffer.position = context->inputBuffer.size;
+        return false;
+    }
     bool groupUploaded = false;
     int remaining = grouped ? group.count : 0;
 
@@ -935,7 +982,8 @@ bool readUnboundVertexArrays(GLContext* context, GLenum drawMode, int drawCount,
                     size_t bufSize = reserveBgra(&clientState->vao->bgraEnd, group.stream,
                             group.destination, group.bytes);
                     unsigned long long ts1 = pe ? glPerfNow() : 0;
-                    writeBgra(&clientState->vao->bgraEnd, group.stream, group.destination, group.bytes, group.scratch);
+                    writeBgra(&clientState->vao->bgraEnd, group.stream, group.destination,
+                              group.bytes, group.scratch, context->safeBgraUploads);
                     if (pe && bufSize) {
                         g_vaAllocSum += bufSize;
                         g_vaAllocN++;

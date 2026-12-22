@@ -306,6 +306,13 @@ public class Window extends XResource {
         eventListeners.remove(eventListener);
     }
 
+    public boolean hasEventListenerFor(int eventId, XClient client) {
+        for (EventListener listener : eventListeners) {
+            if (listener.client == client && listener.isInterestedIn(eventId)) return true;
+        }
+        return false;
+    }
+
     public boolean hasEventListenerFor(int eventId) {
         for (EventListener eventListener : eventListeners) {
             if (eventListener.isInterestedIn(eventId)) return true;

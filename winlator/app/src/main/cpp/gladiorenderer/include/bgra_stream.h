@@ -17,7 +17,21 @@ static inline size_t reserveBgra(uint32_t *end, bool stream, size_t offset, size
     return allocation;
 }
 
-static inline void writeBgra(uint32_t *end, bool stream, size_t offset, size_t bytes, const void *src) {
+/* Caller has checked count, stride and the bounds of each four-byte field. */
+static inline bool isSolidBgraField(const uint8_t *field, size_t stride, int count) {
+    for (int v = 1; v < count; ++v)
+        if (memcmp(field, field + v * stride, 4)) return false;
+    return true;
+}
+
+static inline void writeBgra(uint32_t *end, bool stream, size_t offset, size_t bytes,
+                             const void *src, bool safeUpload) {
+    // Unsynchronized mapping gave intermittent missing sprites on Adreno 619.
+    if (stream && safeUpload) {
+        glBufferSubData(GL_ARRAY_BUFFER, offset, bytes, src);
+        *end = (uint32_t)(offset + bytes);
+        return;
+    }
     if (stream) {
         void *dst = glMapBufferRange(GL_ARRAY_BUFFER, offset, bytes,
                                      GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);

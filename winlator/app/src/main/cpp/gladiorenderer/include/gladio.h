@@ -127,6 +127,15 @@ static inline bool gl_send(RingBuffer* ring, short requestCode, void* data, int 
     return true;
 }
 
+static inline bool gl_read_request(RingBuffer* ring, void* data, uint32_t size) {
+    /* The paired client opts in. Sleep once, then use the normal exit-aware
+       reader. Never wait for a payload before freeing its split header. */
+    if (size <= ring->bufferSize && RingBuffer_size(ring) < size &&
+            RingBuffer_hasStatus(ring, RING_STATUS_PACKET_MODE) &&
+            !RingBuffer_hasStatus(ring, RING_STATUS_EXIT)) usleep(100);
+    return RingBuffer_read(ring, data, size);
+}
+
 static inline bool gl_recv(RingBuffer* ring, short* outRequestCode, ArrayBuffer* data) {
     /* The producer can still publish header and data separately. Consume
        only complete contiguous packets here. A partial or wrapped packet
@@ -152,7 +161,7 @@ static inline bool gl_recv(RingBuffer* ring, short* outRequestCode, ArrayBuffer*
         }
     }
     char header[HEADER_SIZE] = {0};
-    bool result = RingBuffer_read(ring, header, HEADER_SIZE);
+    bool result = gl_read_request(ring, header, HEADER_SIZE);
     if (!result) return false;
 
     if (outRequestCode) memcpy(outRequestCode, header, sizeof(*outRequestCode));
@@ -163,7 +172,7 @@ static inline bool gl_recv(RingBuffer* ring, short* outRequestCode, ArrayBuffer*
 
     if (size > 0) {
         ENSURE_ARRAY_CAPACITY(size, data->capacity, data->buffer, 1);
-        result = RingBuffer_read(ring, data->buffer, size);
+        result = gl_read_request(ring, data->buffer, size);
         if (!result) return false;
         data->size = size;
     }
