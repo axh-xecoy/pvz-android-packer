@@ -1,0 +1,51 @@
+Summary
+WASAPI render test on Wine 12.0-rc3 gets about 66 events/s instead of 100 after a five-minute process stop
+
+Description
+An existing 10 ms render stream does not return to its original event rate
+after SIGCONT. The direction of the change depends on how long the process
+was stopped. Both PE32 and PE64 clients show the same behavior.
+
+Environment
+WineHQ wine-devel 12.0~rc3~trixie-1, unmodified, fresh prefix, no DLL
+overrides. Debian 13 userspace on Linux 6.1.0-44-amd64, Xvfb, libasound
+1.2.14. The headless environment had no sound card, so ALSA's default PCM
+was set to the null sink. The client mapped winealsa.so from i386-unix or
+x86_64-unix respectively. This test measures event timing, not audible output.
+
+Steps to reproduce
+1. Open the default WASAPI render endpoint with a shared, event-driven
+   stream at the mix format. GetDevicePeriod returned 10 ms. The buffer
+   was 2,400 frames at 48 kHz (50 ms).
+2. Prime the buffer with silence. Start playback, wait indefinitely on the
+   event and refill all available space with silence on each wakeup.
+   Count wakeups per second using actual elapsed time.
+3. After about five seconds, send SIGSTOP to the client process that owns
+   the stream. Leave wineserver running and keep the host awake.
+4. Wait 300 seconds, send SIGCONT to that process and continue counting
+   without reopening the stream. Repeat in separate runs with 125 and 215
+   seconds of suspension.
+
+Expected
+After a brief recovery the stream should return to about 100 events/s.
+
+Observed
+All six runs started at 100 events/s. Excluding the interval spanning the
+stop, the next 30 full sampling intervals gave the following rates.
+
+  Stop duration    PE32 events/s    PE64 events/s
+        125 s          194.231          194.220
+        215 s           65.811           65.789
+        300 s           65.806           65.809
+
+One run per condition. The attached archive contains the six client logs,
+signal times, the summary CSV and a description of the columns.
+
+Possible clue
+In dlls/winealsa.drv/alsa.c, alsa_timer_loop stores the difference between
+two 64-bit timestamps in an int before clamping it. At 10 MHz, a negative
+error crosses the signed 32-bit limit after about 214.75 seconds. That
+would explain the change in direction between the 125 s and 215 s runs.
+
+The local test clients and this report were prepared with AI assistance.
+No code or patch is attached.
