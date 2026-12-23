@@ -30,8 +30,8 @@ app/
 - `name` 是安装时和游戏加载页使用的完整名称。可在同一层添加 `"shortName": "我的游戏"`，单独指定桌面图标下的名称。省略时沿用 `name`，填写时必须是非空字符串。建议用 4～5 个汉字，在目标手机上检查桌面显示。
 - `id` 决定 Android 安装身份。默认项目自动使用内部标识 `default`，无需填写 `packId`。不同安装 ID 的容器和游戏目录分别位于各自的应用私有目录内。旧测试容器 `pvzhe-classic` 不迁移，切换后按首次安装初始化。
 - `version` 为显示版本，可用 `--version` 替代。通常自动生成 Android 版本编号，需要手动递增时设置 `versionCode`。
-- `exe` 只能填写实际游戏的 EXE 文件名。未配置 `exec` 时，直接运行该文件。
-- `exec` 指定 Windows 启动命令。默认工作目录 `cwd` 是 `D:/PvZ`，对应 `game/`。直接启动 EXE 时，可以省略 `exe`。显式指定的 `exe` 优先用于窗口识别、运行配置选择和图标提取。
+- `exe` 必填，只能填写实际游戏的 EXE 文件名。打包器使用它识别游戏窗口、选择运行配置和提取图标，不从 `exec` 推断文件名。
+- `exec` 可选，用于指定 Windows 启动命令。省略时直接运行工作目录中的同名 EXE，效果与 `exec` 和 `exe` 填写相同文件名一致。默认工作目录 `cwd` 是 `D:/PvZ`，对应 `game/`。
 - 在 `pack.json` 旁放置 `icon.ico` 即可自定义图标，打包器优先选择大尺寸、高色深的图像。没有 ICO 时自动从 EXE 提取，再无图标时使用默认图标。显式指定的 `icon` 相对路径优先级最高，支持 PNG 和 ICO。已放入的图标损坏时会报错。当前图标含 Windows 位图，需提前执行 `python -m pip install Pillow`。
 
 ### 选择启动方式
@@ -39,7 +39,7 @@ app/
 | 使用场景 | `exec` 的 JSON 值 | `exe` 的 JSON 值 |
 | --- | --- | --- |
 | 直接启动游戏 | 省略 | `"Game.exe"` |
-| 从子目录启动并传入参数 | `"bin\\Game.exe -window"` | 可省略 |
+| 从子目录启动并传入参数 | `"bin\\Game.exe -window"` | `"Game.exe"` |
 | 先运行批处理 | `".\\start.bat"` | `"Game.exe"` |
 | 先运行无交互启动器 | `"Launcher.exe --start"` | `"Game.exe"` |
 

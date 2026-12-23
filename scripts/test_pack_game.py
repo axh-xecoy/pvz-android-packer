@@ -597,8 +597,15 @@ class PackGameTest(unittest.TestCase):
 
         direct = config(exe="Game.exe")
         self.assertEqual(direct["launch"], {"exe": "D:/PvZ/Game.exe", "cwd": "D:/PvZ", "args": []})
-        self.assertEqual(config(exec=r".\game.exe"), direct)
-        self.assertEqual(config(exec="D:/PvZ/Game.exe"), direct)
+        for command in ("Game.exe", r".\game.exe", "D:/PvZ/Game.exe"):
+            self.assertEqual(config(exe="Game.exe", exec=command), direct)
+        for command in ("Game.exe", r".\game.exe", '"Game.exe" -arg', "Tool.exe", "start.bat"):
+            with self.subTest(command=command), self.assertRaisesRegex(packer.PackError, "missing .*'exe'"):
+                config(exec=command)
+        (game / "My Game.exe").write_bytes(executable_bytes())
+        self.assertEqual(config(exe="My Game.exe"), config(exe="My Game.exe", exec="My Game.exe"))
+        self.assertEqual(config(exe="Game.exe", cwd="D:/Other")["launch"],
+                         {"exe": "D:/Other/Game.exe", "cwd": "D:/Other", "args": []})
         for bad in ("D:/PvZ/Game.exe", r".\Game.exe", "bin/Game.exe", "Game.exe -arg", "start.bat", "D:Game.exe"):
             with self.subTest(exe=bad), self.assertRaisesRegex(packer.PackError, "文件名"):
                 config(exe=bad, exec="Game.exe")
@@ -606,12 +613,13 @@ class PackGameTest(unittest.TestCase):
         (game / "bin/Other.exe").write_bytes(executable_bytes())
         nested = config(exec=r"bin\Other.exe", exe="Other.exe")
         self.assertEqual(nested["launch"]["exe"], "D:/PvZ/bin/Other.exe")
+        with self.assertRaisesRegex(packer.PackError, "packaged .exe"):
+            config(exe="Other.exe")
         for command in (r".\start.bat", "Tool.exe", "Tool.exe --run", '"Game.exe" -arg'):
             doc = config(exec=command, exe="Game.exe")
             self.assertEqual(doc["launch"], {**direct["launch"], "exec": command})
             self.assertEqual(doc["runtime"], direct["runtime"])
-        self.assertEqual(config(exec='"Game.exe" -arg')["launch"]["exe"], "D:/PvZ/Game.exe")
-        for invalid in ({}, {"exec": "start.bat"}, {"exe": "../Game.exe"},
+        for invalid in ({}, {"exe": "../Game.exe"}, {"exe": "", "exec": "Game.exe"},
                         {"exe": "Game.exe", "exec": "missing.bat"},
                         {"exe": "Game.exe", "exec": "a\0b"},
                         {"exe": "Game.exe", "exec": "x" * 4096}):

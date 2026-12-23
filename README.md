@@ -34,7 +34,7 @@ app/game/
   "shortName": "我的改版",
   "id": "com.example.mygame",
   "version": "1.0.0",
-  "exec": "PlantsVsZombies.exe"
+  "exe": "PlantsVsZombies.exe"
 }
 ```
 
@@ -46,10 +46,10 @@ app/game/
 | `shortName` | 可选的桌面名称。省略时使用全名 |
 | `id` | Android 安装 ID。每款游戏应使用独立 ID，存档随应用隔离。自定义 ID 目前仅支持 Android 主用户 |
 | `version` | SemVer 版本号，也可用 `--version 1.2.3` 指定。通常自动生成 `versionCode`，覆盖升级时需高于上次发布值 |
-| `exec` | 在游戏目录中执行的 Windows 启动命令。省略时直接启动 `exe` |
-| `exe` | 只填游戏的 EXE 文件名，如 `PlantsVsZombies.exe`。用于识别游戏窗口、选择运行配置和提取图标。显式填写时优先使用 |
+| `exe` | **必填**。实际游戏的 EXE 文件名，用于识别游戏窗口、选择运行配置和提取图标 |
+| `exec` | 可选的 Windows 启动命令。省略时直接运行工作目录中由 `exe` 指定的文件 |
 
-直接启动游戏时，打包器可以从 `exec` 推断 `exe`。如果游戏就在 `game/` 根目录，也可以只写 `"exe": "PlantsVsZombies.exe"`。
+上面的配置会直接运行 `D:\PvZ\PlantsVsZombies.exe`，无需再写一遍 `exec`。即使启动命令中已经包含游戏文件名，也必须填写 `exe`。
 
 **路径和参数都写在 `exec` 里。** `exe` 不接受盘符、目录、`.\` 前缀或参数。JSON 中的反斜杠写成 `\\`。
 

@@ -391,22 +391,23 @@ def compact_launch(config):
     """Keep the game identity separate from the optional Windows command line."""
     cwd = windows_path(drive_parts(config.get("cwd", "D:/PvZ"), "cwd", directory=True))
     launch = {"cwd": cwd}
-    target = game_exe_name(config["exe"]) if "exe" in config else None
+    target = game_exe_name(config["exe"])
+    target_path = game_path(target, cwd, "exe")
     if "exec" in config:
         command = safe_text(config["exec"], "exec").strip()
         if len(command.encode("utf-16-le")) >= 4096 * 2:
             raise PackError("exec must be shorter than 4096 UTF-16 units")
-        launch["exec"] = command
-        match = re.fullmatch(r'(?:"([^"]+)"|([^\s"]+))(?:\s+.*)?', command)
-        if match:
-            program = (match[1] or match[2]).replace("\\", "/")
-            # A path in exec locates the game only when it names the target itself.
-            if program.lower().endswith(".exe") and (
-                    target is None or name_key(program.split("/")[-1]) == name_key(target)):
-                target = program
-    if target is None:
-        raise PackError("set exe to the game filename, or use exec to start the game EXE directly")
-    launch["exe"] = windows_path(game_path(target, cwd, "exe"))
+        if name_key(command) != name_key(target):
+            launch["exec"] = command
+            # A direct command can locate the declared game in a subdirectory.
+            # Never take the target filename from a launcher or its arguments.
+            match = re.match(r'^(?:"([^"]+)"|([^\s"]+))(?=\s|$)', command)
+            if match:
+                program = (match[1] or match[2]).replace("\\", "/")
+                directory, _, filename = program.rpartition("/")
+                if directory and name_key(filename) == name_key(target):
+                    target_path = game_path(directory + "/" + target, cwd, "exec")
+    launch["exe"] = windows_path(target_path)
     return launch
 
 
@@ -419,8 +420,8 @@ def project_config(root):
             raise PackError("schemaVersion must be 1")
         return config
 
-    closed_object(config, "pack.json", ("id", "name"),
-                  ("exe", "exec", "shortName", "packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert"))
+    closed_object(config, "pack.json", ("id", "name", "exe"),
+                  ("exec", "shortName", "packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert"))
     package = safe_text(config["id"], "id")
     app = {key: config[key] for key in ("id", "name", "shortName", "icon", "versionCode") if key in config}
     if "version" in config:
