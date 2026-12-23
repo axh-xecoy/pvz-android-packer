@@ -12,8 +12,20 @@ import zlib
 SOURCE = r'''
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifdef TEST_BROWSER
+#include <shellapi.h>
+#endif
 
 void WINAPI smoke_entry(void) {
+#ifdef TEST_BROWSER
+    if (MessageBoxW(NULL, L"Open example.invalid in the Android browser?", L"Browser test", MB_OKCANCEL) != IDOK)
+        ExitProcess(0);
+    HINSTANCE result = ShellExecuteW(NULL, L"open", L"https://example.invalid/check?v=1&src=win%2032#test",
+                                    NULL, NULL, SW_SHOWNORMAL);
+    BOOL success = (INT_PTR)result > 32;
+    MessageBoxW(NULL, success ? L"Back in the game" : L"ShellExecute failed", L"Browser test", MB_OK);
+    ExitProcess(success ? 0 : 1);
+#else
     const WCHAR expected[] = L"C:\\ProgramData\\PackSmoke";
     WCHAR cwd[128];
     DWORD n = GetCurrentDirectoryW(128, cwd);
@@ -33,6 +45,7 @@ void WINAPI smoke_entry(void) {
     MessageBoxW(NULL, marker_ok ? L"PACK_SMOKE_OK" : L"PACK_SMOKE_FAILED: C overlay, working directory or save write",
                 L"Packager smoke", MB_OK);
     ExitProcess(marker_ok ? 0 : 1);
+#endif
 }
 '''
 
@@ -57,6 +70,7 @@ def main():
     p.add_argument("output", type=Path, help="new input directory")
     p.add_argument("--llvm-bin", type=Path, required=True)
     p.add_argument("--mingw-include", type=Path, required=True)
+    p.add_argument("--browser", action="store_true", help="test ShellExecuteW and return from Android's browser instead of file I/O")
     p.add_argument("--application-id", choices=("com.winlator", "com.xecoy.pvzhe"), default="com.winlator")
     p.add_argument("--version", type=int, choices=(1, 2), default=1, help="same pack identity, different managed payload")
     a = p.parse_args()
@@ -73,7 +87,9 @@ def main():
         libs = []
         for dll, symbols in (("kernel32", ["GetCurrentDirectoryW@8", "GetFileAttributesW@4", "ExitProcess@4",
                                            "CreateFileW@28", "WriteFile@20", "CloseHandle@4"]),
-                             ("user32", ["MessageBoxW@16"])):
+                             ("user32", ["MessageBoxW@16"]), ("shell32", ["ShellExecuteW@24"])):
+            if dll == "shell32" and not a.browser:
+                continue
             definition, lib = d / (dll + ".def"), d / (dll + ".lib")
             definition.write_text(f"LIBRARY {dll}.dll\nEXPORTS\n" + "\n".join(symbols) + "\n", encoding="ascii")
             subprocess.run([str(a.llvm_bin / "llvm-dlltool.exe"), "-m", "i386", "-k", "-d", str(definition), "-l", str(lib)], check=True)
@@ -81,6 +97,7 @@ def main():
         src, obj = d / "smoke.c", d / "smoke.o"
         src.write_text(SOURCE, encoding="ascii")
         subprocess.run([str(a.llvm_bin / "clang.exe"), "--target=i686-w64-windows-gnu", "-isystem", str(a.mingw_include),
+                        *(["-DTEST_BROWSER"] if a.browser else []),
                         "-O2", "-ffreestanding", "-fno-stack-protector", "-c", str(src), "-o", str(obj)], check=True)
         subprocess.run([str(a.llvm_bin / "ld.lld.exe"), "-m", "i386pe", "--subsystem", "windows", "--entry", "_smoke_entry@0",
                         "-o", str(exe), str(obj), *libs], check=True)

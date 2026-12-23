@@ -14,23 +14,29 @@ import android.widget.TextView;
 
 import com.winlator.R;
 
-/** Keep the branded loading screen above the guest until its surface contains a visible frame. */
+import java.nio.charset.StandardCharsets;
+
+/** Wait for a visible frame, then smoothly finish the foreground loading animation. */
 public final class GameStartup {
+    private static final long FINISH_MS = 500;
+    private static final long HOLD_MS = 100;
     private final FrameLayout parent;
     private final SurfaceView game;
     private final View cover;
     private final StartupProgress progress;
-    private final View reveal;
+    private final Runnable firstFrame, ready;
+    private volatile Handler reader;
     private final Runnable tick = this::updateProgress;
     private long elapsedMs, resumedAt;
-    private boolean frameReady;
-    private final Runnable ready;
+    private long finishAt = -1, fullAt = -1;
+    private int finishFrom;
     private boolean mapped, resumed, closed;
-    private volatile Handler reader;
 
-    public GameStartup(Activity activity, FrameLayout parent, SurfaceView game, Runnable ready) {
+    public GameStartup(Activity activity, FrameLayout parent, SurfaceView game,
+                       Runnable firstFrame, Runnable ready) {
         this.parent = parent;
         this.game = game;
+        this.firstFrame = firstFrame;
         this.ready = ready;
         cover = activity.getLayoutInflater().inflate(R.layout.activity_boot, parent, false);
         BootActivity.bindBrand(activity, cover);
@@ -39,10 +45,21 @@ public final class GameStartup {
         ((TextView) cover.findViewById(R.id.boot_status)).setText(R.string.packaged_game_loading);
         progress = new StartupProgress(cover);
         progress.loading(0);
-        // Manually revealing a black surface is not confirmation of a visible frame.
-        reveal = cover.findViewById(R.id.boot_reveal);
-        reveal.setOnClickListener(v -> ready.run());
         parent.addView(cover);
+    }
+
+    // Wine uses the executable basename as the first WM_CLASS string. X11 STRING
+    // is decoded as Latin-1 by Winlator even when Wine supplied UTF-8 bytes.
+    public static boolean matchesWindow(String exeDos, String windowClass) {
+        if (exeDos == null || windowClass.isEmpty()) return false;
+        String name = exeDos.substring(exeDos.lastIndexOf('\\') + 1);
+        if (name.equalsIgnoreCase(windowClass)) return true;
+        String decoded = new String(windowClass.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
+        return name.equalsIgnoreCase(decoded);
+    }
+
+    private long activeTime() {
+        return elapsedMs + (resumed ? SystemClock.uptimeMillis() - resumedAt : 0);
     }
 
     public void windowMapped() {
@@ -50,31 +67,50 @@ public final class GameStartup {
         startReader();
     }
 
+    private void beginFinish() {
+        if (closed || finishAt >= 0) return;
+        stopReader();
+        firstFrame.run();
+        finishFrom = progress.current();
+        finishAt = activeTime();
+        cover.removeCallbacks(tick);
+        if (resumed) cover.postOnAnimation(tick);
+    }
+
     private void updateProgress() {
-        if (!resumed || closed || frameReady) return;
-        long activeMs = elapsedMs + SystemClock.elapsedRealtime() - resumedAt;
-        progress.loading(activeMs);
-        if (mapped && activeMs >= 15000) reveal.setVisibility(View.VISIBLE);
-        cover.postDelayed(tick, activeMs < 30000 ? 100 : 500);
+        if (!resumed || closed) return;
+        long now = activeTime();
+        if (finishAt < 0) {
+            progress.loading(now);
+            cover.postDelayed(tick, now < 30000 ? 100 : 500);
+        } else if (fullAt < 0) {
+            float fraction = Math.min(1f, (float) (now - finishAt) / FINISH_MS);
+            progress.finish(finishFrom, fraction);
+            if (fraction == 1f) fullAt = now;
+            cover.postOnAnimation(tick);
+        } else if (now - fullAt < HOLD_MS) {
+            cover.postDelayed(tick, HOLD_MS - (now - fullAt));
+        } else {
+            ready.run();
+        }
     }
 
     public void resume() {
         if (resumed || closed) return;
         resumed = true;
-        resumedAt = SystemClock.elapsedRealtime();
-        if (frameReady) {
-            cover.post(ready);
-            return;
-        }
+        resumedAt = SystemClock.uptimeMillis();
         updateProgress();
         startReader();
     }
 
     public void pause() {
-        if (resumed) elapsedMs += SystemClock.elapsedRealtime() - resumedAt;
+        elapsedMs = activeTime();
         resumed = false;
         cover.removeCallbacks(tick);
-        cover.removeCallbacks(ready);
+        stopReader();
+    }
+
+    private void stopReader() {
         Handler current = reader;
         reader = null;
         if (current != null) current.getLooper().quitSafely();
@@ -88,7 +124,7 @@ public final class GameStartup {
     }
 
     private void startReader() {
-        if (!mapped || !resumed || closed || reader != null) return;
+        if (!mapped || !resumed || closed || finishAt >= 0 || reader != null) return;
         // Read only the game surface (not the loading screen) and never block the rendering thread.
         HandlerThread thread = new HandlerThread("game-first-frame");
         thread.start();
@@ -118,11 +154,7 @@ public final class GameStartup {
                     sample.getPixels(pixels, 0, 64, 0, 0, 64, 36);
                     if (hasPicture(pixels)) {
                         cover.post(() -> {
-                            if (reader != worker) return;
-                            frameReady = true;
-                            cover.removeCallbacks(tick);
-                            progress.complete();
-                            cover.postDelayed(ready, 150);
+                            if (reader == worker) beginFinish();
                         });
                         return;
                     }

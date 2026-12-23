@@ -1,4 +1,5 @@
 package com.winlator.winhandler;
+// Modified by pvz-android-packer on 2026-12-24 to constrain local web navigation requests.
 
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -6,7 +7,6 @@ import android.view.MotionEvent;
 import com.winlator.XServerDisplayActivity;
 import com.winlator.core.Callback;
 import com.winlator.core.DefaultVersion;
-import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
 import com.winlator.core.StringUtils;
 import com.winlator.xserver.XServer;
@@ -16,7 +16,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.UnknownHostException;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -359,10 +359,26 @@ public class WinHandler {
                 break;
             }
             case RequestCodes.OPEN_URL: {
-                int requestLength = receiveData.getInt();
-                byte[] data = new byte[requestLength];
-                socket.receive(new DatagramPacket(data, data.length));
-                FileUtils.openIntent(activity, new String(data));
+                // The URL follows its length header in a separate local datagram.
+                if (receivePacket.getLength() < 5) break;
+                int length = receiveData.getInt();
+                if (length <= 0 || length > 65507) break;
+                DatagramPacket payload = new DatagramPacket(new byte[length + 1], length + 1);
+                DatagramSocket receiver = socket;
+                if (receiver == null) break;
+                receiver.setSoTimeout(1000);
+                try {
+                    receiver.receive(payload);
+                } catch (SocketTimeoutException ignored) {
+                    break;
+                } finally {
+                    receiver.setSoTimeout(0);
+                }
+                if (payload.getLength() != length || payload.getPort() != port
+                        || !payload.getAddress().equals(receivePacket.getAddress())) break;
+                byte[] data = payload.getData();
+                if (data[length - 1] == 0) length--;
+                activity.openWineLink(new String(data, 0, length, StandardCharsets.UTF_8));
                 break;
             }
             case RequestCodes.MIDI_OPEN: {
@@ -421,26 +437,19 @@ public class WinHandler {
     }
 
     public void start() {
-        try {
-            localhost = InetAddress.getLocalHost();
-        }
-        catch (UnknownHostException e) {
-            try {
-                localhost = InetAddress.getByName("127.0.0.1");
-            }
-            catch (UnknownHostException ex) {}
-        }
-
         running = true;
         startSendThread();
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
+                localhost = InetAddress.getByName("127.0.0.1");
                 socket = new DatagramSocket(null);
                 socket.setReuseAddress(true);
-                socket.bind(new InetSocketAddress((InetAddress)null, SERVER_PORT));
+                socket.bind(new InetSocketAddress(localhost, SERVER_PORT));
 
                 while (running) {
+                    receivePacket.setLength(receiveData.capacity());
                     socket.receive(receivePacket);
+                    if (receivePacket.getLength() == 0) continue;
 
                     synchronized (actions) {
                         receiveData.rewind();

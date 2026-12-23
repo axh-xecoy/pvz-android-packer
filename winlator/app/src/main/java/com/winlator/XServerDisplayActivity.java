@@ -1,5 +1,6 @@
 package com.winlator;
 // Modified by pvz-android-packer on 2026-12-22 to route touch input and back navigation to the packaged controls.
+// Modified on 2026-12-24 for first-frame loading and Android browser navigation.
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
@@ -146,23 +147,27 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 }).show();
     }
 
-    private void onGameFrameReady() {
+    private void onStartupComplete() {
         if (closing || startup == null) return;
         logTime("show game surface");
         com.pvzhe.hybrid.BootActivity.onGameWindowReady(this);
         closeStartupUi();
     }
 
-    private void closeStartupUi() {
-        if (startup != null) {
-            startup.close();
-            startup = null;
-        }
-        waitingForWindow = false;
+    private void cancelStartupTimeout() {
         startupHandler.removeCallbacks(startupTimeout);
         if (startupPrompt != null) {
             startupPrompt.dismiss();
             startupPrompt = null;
+        }
+    }
+
+    private void closeStartupUi() {
+        waitingForWindow = false;
+        cancelStartupTimeout();
+        if (startup != null) {
+            startup.close();
+            startup = null;
         }
         if (preloaderDialog != null) preloaderDialog.close();
     }
@@ -330,8 +335,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsManager = new InputControlsManager(this);
         xServer = new XServer(this, screenInfo);
         xServer.setWinHandler(winHandler);
-        final boolean[] flags = {false, shortcut != null || getIntent().hasExtra("exec_path")};
+        final String gameExe = getIntent().getStringExtra("packaged_exe_dos");
+        final boolean hideDesktop = shortcut != null || getIntent().hasExtra("exec_path");
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
+            private boolean foundGameWindow;
+
             @Override
             public void onUpdateWindowContent(Window window) {
                 if (window.id == frameRatingWindowId) frameRating.update();
@@ -343,10 +351,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onMapWindow(Window window) {
-                logTime("map cls="+window.getClassName()+" "+window.getWidth()+"x"+window.getHeight());
-                if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()
-                        && (!packagedSession || !window.isDesktopWindow())) {
-                    flags[0] = true;
+                String cls = window.getClassName();
+                logTime("map cls="+cls+" "+window.getWidth()+"x"+window.getHeight());
+                if (!foundGameWindow && window.isRenderable() && !cls.isEmpty()
+                        && (!packagedSession || com.pvzhe.hybrid.GameStartup.matchesWindow(gameExe, cls))) {
+                    foundGameWindow = true;
                     xServerView.getRenderer().setCursorVisible(true);
                     runOnUiThread(() -> {
                         if (closing) return;
@@ -357,7 +366,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     });
                 }
 
-                if (flags[1] && window.attributes.isViewable() && window.isDesktopWindow()) {
+                if (hideDesktop && window.attributes.isViewable() && window.isDesktopWindow()) {
                     window.attributes.setViewable(false);
                     if (window.attributes.isEnabled()) window.disableAllDescendants();
                 }
@@ -580,6 +589,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 break;
         }
         return true;
+    }
+
+    public void openWineLink(String link) {
+        if (!packagedSession) {
+            com.winlator.core.FileUtils.openIntent(this, link);
+            return;
+        }
+        runOnUiThread(() -> {
+            if (!resumed || closing || isFinishing() || isDestroyed()) return;
+            com.pvzhe.hybrid.BrowserLinks.open(this, link);
+        });
     }
 
     public SharedPreferences getPreferences() {
@@ -900,7 +920,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
         if (packagedSession) {
-            startup = new com.pvzhe.hybrid.GameStartup(this, rootView, xServerView, this::onGameFrameReady);
+            startup = new com.pvzhe.hybrid.GameStartup(this, rootView, xServerView,
+                    this::cancelStartupTimeout, this::onStartupComplete);
         }
         AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
     }
