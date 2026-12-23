@@ -28,8 +28,8 @@ enum PayloadUpdate {
 
     // The Wine helper truncates the initialization tail after importing it. A failed
     // first launch may retry an intact pending request, never recreate a missing one.
-    byte[] launchData(String exe, String cwd, String registry, File config) throws IOException {
-        String header = exe + '\0' + cwd + '\0';
+    byte[] launchData(String exe, String cwd, String command, String registry, File config) throws IOException {
+        String header = exe + '\0' + cwd + '\0' + command + '\0';
         if (!registry.isEmpty() && this != UPGRADE) {
             byte[] initial = (header + registry).getBytes(StandardCharsets.UTF_16LE);
             if (this == INITIALIZE || (config.length() == initial.length &&

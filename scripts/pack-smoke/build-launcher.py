@@ -16,6 +16,8 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([str(a.llvm_bin / (tool + '.exe')), *map(str, args)], check=True)
     libs = []
     for dll, symbols in [('kernel32', ['CreateFileW@28', 'ReadFile@20', 'CloseHandle@4', 'GetLastError@0',
+                                       'CreateToolhelp32Snapshot@8', 'Process32FirstW@8', 'Process32NextW@8',
+                                       'lstrcmpiW@8', 'OpenProcess@12',
                                        'SetFilePointer@16', 'SetEndOfFile@4', 'FlushFileBuffers@4',
                                        'CreateProcessW@40', 'WaitForSingleObject@8', 'GetExitCodeProcess@8', 'ExitProcess@4', 'RtlZeroMemory@8']),
                          ('user32', ['MessageBoxW@16']),

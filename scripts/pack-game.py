@@ -372,6 +372,44 @@ def resolve_version(app, version, version_code):
     return version, 2 * core + (1 if prerelease else 2)
 
 
+def game_exe_name(value, field="exe"):
+    name = safe_text(value, field)
+    if (name != name.strip() or len(name) <= 4 or not name.lower().endswith(".exe")
+            or any(ch in WINDOWS_INVALID for ch in name)):
+        raise PackError(f"{field} 只能填写 EXE 文件名（如 Game.exe），路径和参数请写入 exec")
+    return name_check(name, field)
+
+
+def game_path(value, cwd, field):
+    value = safe_text(value, field).replace("\\", "/")
+    if re.match(r"^[a-zA-Z]:", value):
+        return drive_parts(value, field)
+    return drive_parts(cwd.rstrip("/\\") + "/" + value.removeprefix("./"), field)
+
+
+def compact_launch(config):
+    """Keep the game identity separate from the optional Windows command line."""
+    cwd = windows_path(drive_parts(config.get("cwd", "D:/PvZ"), "cwd", directory=True))
+    launch = {"cwd": cwd}
+    target = game_exe_name(config["exe"]) if "exe" in config else None
+    if "exec" in config:
+        command = safe_text(config["exec"], "exec").strip()
+        if len(command.encode("utf-16-le")) >= 4096 * 2:
+            raise PackError("exec must be shorter than 4096 UTF-16 units")
+        launch["exec"] = command
+        match = re.fullmatch(r'(?:"([^"]+)"|([^\s"]+))(?:\s+.*)?', command)
+        if match:
+            program = (match[1] or match[2]).replace("\\", "/")
+            # A path in exec locates the game only when it names the target itself.
+            if program.lower().endswith(".exe") and (
+                    target is None or name_key(program.split("/")[-1]) == name_key(target)):
+                target = program
+    if target is None:
+        raise PackError("set exe to the game filename, or use exec to start the game EXE directly")
+    launch["exe"] = windows_path(game_path(target, cwd, "exe"))
+    return launch
+
+
 def project_config(root):
     """Expand the editable app definition into the internal APK manifest fields."""
     config = load_definition(root, "pack.json")
@@ -381,8 +419,8 @@ def project_config(root):
             raise PackError("schemaVersion must be 1")
         return config
 
-    closed_object(config, "pack.json", ("id", "name", "exe"),
-                  ("shortName", "packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert"))
+    closed_object(config, "pack.json", ("id", "name"),
+                  ("exe", "exec", "shortName", "packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert"))
     package = safe_text(config["id"], "id")
     app = {key: config[key] for key in ("id", "name", "shortName", "icon", "versionCode") if key in config}
     if "version" in config:
@@ -399,7 +437,7 @@ def project_config(root):
         "layout": "payload",  # Internal deployment policy, independent of host directory names.
         "packId": config.get("packId", "default"),
         "app": app,
-        "launch": {key: config[key] for key in ("exe", "cwd") if key in config},
+        "launch": compact_launch(config),
         "runtime": runtime,
         "registry": load_definition(root, "registry.json"),
         "controls": controls_config(load_definition(root, "controls.json")),
@@ -427,13 +465,15 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
             raise PackError("app.icon must be a project-relative PNG or ICO path")
         read_icon(icon)
 
-    launch = closed_object(raw["launch"], "launch", ("exe",), ("cwd", "args"))
+    payload = raw.get("layout") == "payload"
+    optional_launch = ("cwd", "exec") if payload else ("cwd", "args")
+    launch = closed_object(raw["launch"], "launch", ("exe",), optional_launch)
     if launch.get("args", []) != []:
         raise PackError("launch.args must be omitted or [] until runtime quoting is supported")
     exe_request = drive_parts(launch["exe"], "launch.exe")
     mount = None
-    if raw.get("layout") == "payload":
-        mount = drive_parts(launch["cwd"], "launch.cwd", directory=True) if "cwd" in launch else exe_request[:-1]
+    if payload:
+        mount = drive_parts(launch["cwd"], "launch.cwd", directory=True)
         if mount[0] != "D" or tuple(map(name_key, exe_request[:len(mount)])) != tuple(map(name_key, mount)):
             raise PackError("exe must be inside the D: game directory (cwd)")
     files, dirs, overlays = scan_drives(root, mount)
@@ -466,6 +506,18 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         "app": {**app, "icon": icon_source},
         "launch": {"exe": windows_path(exe), "cwd": windows_path(cwd), "args": []},
     }
+    if "exec" in launch:
+        command = launch["exec"]
+        # Resolve a single packaged filename before deciding whether cmd.exe is needed.
+        simple = re.fullmatch(r'(?:"([^"]+)"|([^\s"]+))', command)
+        entry = None
+        if simple and (simple[1] or simple[2]).lower().endswith((".exe", ".bat", ".cmd")):
+            path = game_path(simple[1] or simple[2], windows_path(cwd), "exec")
+            entry = file_index.get(tuple(map(name_key, path)))
+            if not entry or entry[:len(cwd)] != cwd:
+                raise PackError("exec must point to a packaged file inside game/")
+        if entry != exe:
+            metadata["launch"]["exec"] = command
     if "registry" in raw:
         metadata["registry"] = registry_entries(raw["registry"])
     if mount is not None:
@@ -814,7 +866,7 @@ def init_pack(argv):
     parser.add_argument("project", type=Path)
     parser.add_argument("--app-id", help="stable Android application ID (default: new isolated ID)")
     parser.add_argument("--name", help="display name (default: project directory name)")
-    parser.add_argument("--exe", help="Windows path, for example D:/Game/Game.exe")
+    parser.add_argument("--exe", help="game filename, e.g. PlantsVsZombies.exe (absolute path only with --layout drives)")
     parser.add_argument("--layout", choices=("app", "drives"), default="app",
                         help="app creates game/ and overlay/ beside pack.json; drives creates a C:/D: project")
     args = parser.parse_args(argv)
@@ -836,15 +888,13 @@ def init_pack(argv):
     entries = [windows_path(parts) for parts in files if parts[-1].lower().endswith(".exe")]
     if not args.exe and len(entries) > 1:
         raise PackError("multiple executables, select one with --exe D:/Game/Game.exe")
-    default_exe = "D:/Game/Game.exe" if compact else "D:/Game.exe"
+    default_exe = "Game.exe" if compact else "D:/Game.exe"
     exe = args.exe or (entries[0] if entries else default_exe)
-    parts = drive_parts(exe, "--exe")
+    parts = ("D", "PvZ", game_exe_name(exe, "--exe")) if compact else drive_parts(exe, "--exe")
     if not parts[-1].lower().endswith(".exe"):
         raise PackError("--exe must end with .exe")
     if compact:
-        if parts[0] != "D":
-            raise PackError("game/ requires an EXE on D:")
-        config = {"name": name, "id": package, "version": "1.0.0", "exe": windows_path(parts)}
+        config = {"name": name, "id": package, "version": "1.0.0", "exe": exe}
         (root / "game").mkdir()
         (root / "overlay").mkdir()
         (root / "registry.json").write_text("[]\n", encoding="utf-8")

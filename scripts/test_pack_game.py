@@ -275,7 +275,7 @@ class PackGameTest(unittest.TestCase):
 
     def test_classic_preset_uses_auto_flip_and_one_time_registry_defaults(self):
         self.config = {"name": "Classic", "id": "com.xecoy.pvzhe", "packId": "pvzhe-classic",
-                       "version": "1.0.0", "exe": "D:/PvZ/PlantsVsZombies.exe", "preset": "pvz-classic"}
+                       "version": "1.0.0", "exe": "PlantsVsZombies.exe", "preset": "pvz-classic"}
         self.write_config()
         registry = [{"key": r"HKCU\Software\PopCap\PlantsVsZombies\Test3D", "name": "FailureReason",
                      "type": "REG_SZ", "value": ""}]
@@ -295,7 +295,7 @@ class PackGameTest(unittest.TestCase):
 
     def test_optimized_preset_requires_exact_exe_and_no_ddraw(self):
         self.config = {"name": "Classic", "id": "com.winlator", "version": "1.0.0",
-                       "exe": "D:/PvZ/Game.exe", "preset": "pvz-classic-optimized"}
+                       "exe": "Game.exe", "preset": "pvz-classic-optimized"}
         self.write_config()
         (self.root / "registry.json").write_text("[]")
         (self.root / "controls.json").write_text(json.dumps(packer.DEFAULT_CONTROLS))
@@ -326,7 +326,7 @@ class PackGameTest(unittest.TestCase):
 
     def check_renderer(self, preset, expected):
         self.config = {"name": "Classic", "id": "com.winlator", "version": "1.0.0",
-                       "exe": "D:/PvZ/Game.exe", "preset": preset, "icon": "icon.png"}
+                       "exe": "Game.exe", "preset": preset, "icon": "icon.png"}
         self.write_config()
         (self.root / "registry.json").write_text("[]")
         (self.root / "controls.json").write_text(json.dumps(packer.DEFAULT_CONTROLS))
@@ -541,7 +541,7 @@ class PackGameTest(unittest.TestCase):
     def test_app_layout_round_trip_with_controls_and_registry(self):
         project = self.temp / "Compact"
         command = ["init", str(project), "--app-id", "game.test",
-                   "--exe", "D:/PvZ/Game.exe"]
+                   "--exe", "Game.exe"]
         self.assertEqual(packer.main(command), 0)
         source = project
         self.assertEqual({p.name for p in source.iterdir()},
@@ -581,9 +581,46 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(packer.main(command), 1)
         self.assertEqual(json.loads((source / "controls.json").read_text(encoding="utf-8-sig")), controls)
 
+    def test_compact_launch_command_and_target(self):
+        game = self.root / "game"
+        game.mkdir()
+        (game / "Game.exe").write_bytes(executable_bytes() + b"ddraw.dll\0DirectDrawCreate\0LawnStrings.txt")
+        (game / "Tool.exe").write_bytes(executable_bytes())
+        (game / "start.bat").write_bytes(b"@Game.exe\r\n")
+        (self.root / "controls.json").write_text("{}")
+        (self.root / "registry.json").write_text("[]")
+
+        def config(**launch):
+            self.config = dict(id="com.winlator", name="Example", version="1.0.0", **launch)
+            self.write_config()
+            return packer.validate_pack(self.root).metadata
+
+        direct = config(exe="Game.exe")
+        self.assertEqual(direct["launch"], {"exe": "D:/PvZ/Game.exe", "cwd": "D:/PvZ", "args": []})
+        self.assertEqual(config(exec=r".\game.exe"), direct)
+        self.assertEqual(config(exec="D:/PvZ/Game.exe"), direct)
+        for bad in ("D:/PvZ/Game.exe", r".\Game.exe", "bin/Game.exe", "Game.exe -arg", "start.bat", "D:Game.exe"):
+            with self.subTest(exe=bad), self.assertRaisesRegex(packer.PackError, "文件名"):
+                config(exe=bad, exec="Game.exe")
+        (game / "bin").mkdir()
+        (game / "bin/Other.exe").write_bytes(executable_bytes())
+        nested = config(exec=r"bin\Other.exe", exe="Other.exe")
+        self.assertEqual(nested["launch"]["exe"], "D:/PvZ/bin/Other.exe")
+        for command in (r".\start.bat", "Tool.exe", "Tool.exe --run", '"Game.exe" -arg'):
+            doc = config(exec=command, exe="Game.exe")
+            self.assertEqual(doc["launch"], {**direct["launch"], "exec": command})
+            self.assertEqual(doc["runtime"], direct["runtime"])
+        self.assertEqual(config(exec='"Game.exe" -arg')["launch"]["exe"], "D:/PvZ/Game.exe")
+        for invalid in ({}, {"exec": "start.bat"}, {"exe": "../Game.exe"},
+                        {"exe": "Game.exe", "exec": "missing.bat"},
+                        {"exe": "Game.exe", "exec": "a\0b"},
+                        {"exe": "Game.exe", "exec": "x" * 4096}):
+            with self.subTest(invalid=invalid), self.assertRaises(packer.PackError):
+                config(**invalid)
+
     def test_compact_auto_runtime_and_stable_container(self):
         self.config = {"id": "com.xecoy.pvzhe", "name": "Classic", "version": "1.0.0",
-                       "exe": "D:/Game/game.exe", "icon": "icon.png"}
+                       "exe": "game.exe", "cwd": "D:/Game", "icon": "icon.png"}
         self.write_config()
         game = self.root / "game"
         game.mkdir()
@@ -677,7 +714,7 @@ class PackGameTest(unittest.TestCase):
 
     def test_64bit_pvz_markers_do_not_inject_a_32bit_renderer(self):
         self.config = {"id": "com.winlator", "name": "Demo", "version": "1.0.0",
-                       "exe": "D:/Game/demo.exe", "icon": "icon.png"}
+                       "exe": "demo.exe", "cwd": "D:/Game", "icon": "icon.png"}
         self.write_config()
         game = self.root / "game"
         game.mkdir()
@@ -710,7 +747,7 @@ class PackGameTest(unittest.TestCase):
                 packer.controls_config({key: True})
 
     def test_app_rejects_invalid_definitions(self):
-        self.config = {"id": "com.winlator", "name": "游戏", "version": "1.0.0", "exe": "D:/Game/game.exe"}
+        self.config = {"id": "com.winlator", "name": "游戏", "version": "1.0.0", "exe": "game.exe", "cwd": "D:/Game"}
         source = self.root
         (source / "game").mkdir(parents=True)
         (source / "game/game.exe").write_bytes(executable_bytes())
@@ -738,6 +775,7 @@ class PackGameTest(unittest.TestCase):
         with self.assertRaisesRegex(packer.PackError, "registry"):
             packer.validate_pack(self.root)
         del self.config["registry"]
+        self.config["exec"] = "D:/Game/game.exe"
         self.config["cwd"] = "D:/Other"
         self.write_config()
         with self.assertRaisesRegex(packer.PackError, "cwd"):

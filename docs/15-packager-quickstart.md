@@ -10,7 +10,7 @@
 app/
 ├── pack.json        应用信息和游戏启动入口
 ├── icon.ico         可选的桌面图标
-├── game/            游戏本体，当前映射至 D:/PvZ
+├── game/            游戏本体，默认映射至 D:/PvZ
 ├── overlay/         覆盖 Wine C 盘，空目录可省略
 ├── registry.json    注册表项数组
 └── controls.json    屏幕控件开关
@@ -23,19 +23,33 @@ app/
   "name": "我的游戏",
   "id": "com.example.game",
   "version": "1.0.0",
-  "exe": "D:/Game/Game.exe"
+  "exe": "Game.exe"
 }
 ```
 
-- `name` 是安装时和游戏加载页使用的完整名称。可在同一层添加 `"shortName": "经典杂交版"`，单独指定桌面图标下的名称。省略时沿用 `name`，填写时必须是非空字符串。建议用 4～5 个汉字，在目标手机上检查桌面显示。
+- `name` 是安装时和游戏加载页使用的完整名称。可在同一层添加 `"shortName": "我的游戏"`，单独指定桌面图标下的名称。省略时沿用 `name`，填写时必须是非空字符串。建议用 4～5 个汉字，在目标手机上检查桌面显示。
 - `id` 决定 Android 安装身份。默认项目自动使用内部标识 `default`，无需填写 `packId`。不同安装 ID 的容器和游戏目录分别位于各自的应用私有目录内。旧测试容器 `pvzhe-classic` 不迁移，切换后按首次安装初始化。
 - `version` 为显示版本，可用 `--version` 替代。通常自动生成 Android 版本编号，需要手动递增时设置 `versionCode`。
-- `exe` 是容器内的启动路径。游戏工作目录 `cwd` 默认为 EXE 所在目录。可用 `screenSize` 和 `presentFlipInvert` 单独指定分辨率和方向。
+- `exe` 只能填写实际游戏的 EXE 文件名。未配置 `exec` 时，直接运行该文件。
+- `exec` 指定 Windows 启动命令。默认工作目录 `cwd` 是 `D:/PvZ`，对应 `game/`。直接启动 EXE 时，可以省略 `exe`。显式指定的 `exe` 优先用于窗口识别、运行配置选择和图标提取。
 - 在 `pack.json` 旁放置 `icon.ico` 即可自定义图标，打包器优先选择大尺寸、高色深的图像。没有 ICO 时自动从 EXE 提取，再无图标时使用默认图标。显式指定的 `icon` 相对路径优先级最高，支持 PNG 和 ICO。已放入的图标损坏时会报错。当前图标含 Windows 位图，需提前执行 `python -m pip install Pillow`。
+
+### 选择启动方式
+
+| 使用场景 | `exec` 的 JSON 值 | `exe` 的 JSON 值 |
+| --- | --- | --- |
+| 直接启动游戏 | 省略 | `"Game.exe"` |
+| 从子目录启动并传入参数 | `"bin\\Game.exe -window"` | 可省略 |
+| 先运行批处理 | `".\\start.bat"` | `"Game.exe"` |
+| 先运行无交互启动器 | `"Launcher.exe --start"` | `"Game.exe"` |
+
+默认布局下，`exe` 和初始化参数 `--exe` 都不接受路径或参数。使用脚本或启动器时，把目标游戏放在 `game/` 根目录，并让脚本或启动器负责启动它。窗口识别按 EXE 文件名匹配，命令行窗口不会提前结束加载。
+
+直接启动单个游戏 EXE 时不经过命令解释器。带参数的命令、脚本和其他启动器由 Wine 的 `cmd.exe` 执行，请按 Windows 命令行规则引用带空格的路径。例如 `"exec": "\"My Game.exe\" -window"`。打包器不会在打包电脑上执行这些命令。
 
 ### 游戏和初始化文件
 
-1. 在 `game/` 下直接放 `PlantsVsZombies.exe`、`main.pak`、`bass.dll`、`gdi42.dll` 和 `fonts/` 等运行文件。无需额外套一层 `PvZ/`。工具将目录挂到 `cwd`，省略时用 `exe` 的父目录。这个布局要求 EXE 在 D 盘的游戏目录内。
+1. 在 `game/` 下直接放 `PlantsVsZombies.exe`、`main.pak`、`bass.dll`、`gdi42.dll` 和 `fonts/` 等运行文件。无需额外套一层 `PvZ/`。工具将目录挂到 `cwd`，省略时使用 `D:/PvZ`。这个布局要求 EXE 在 D 盘的游戏目录内。
 2. 将 `options.ini` 放入 `app/overlay/ProgramData/MyGame/`，首次启动时会写入 `C:\ProgramData\MyGame\options.ini`。覆盖规则见下文。两个输入目录根部的空文件 `.gitkeep` 只在 Git 中保留目录结构，打包时会跳过。
 3. [registry.json](../app/registry.json) 顶层直接写数组，格式为下文示例中 `registry` 的值。没有预设时写 `[]`。此布局不接受在 `pack.json` 里重复声明注册表项。
 4. 在 [controls.json](../app/controls.json) 定义控件。配置在打包时读取，改动后重新打包。
@@ -115,10 +129,10 @@ python scripts/pack-game.py --validate-only
 # 配置发布签名后构建。已有同版本发布记录时需递增 versionCode。
 python scripts/pack-game.py --variant release
 # 另建一个同样采用四项输入的独立项目
-python scripts/pack-game.py init 'D:\another-pack' --exe 'D:/Game/Game.exe'
+python scripts/pack-game.py init 'D:\another-pack' --exe 'Game.exe'
 ```
 
-本仓库经典杂交版 3.20.1 的配置编号为 `6040027`。下次若发布 3.20.2，自动编号为 `6040006`，低于当前编号，需同时传入 `--version 3.20.2 --version-code 6040028` 或选择更大的可用编号。
+如果此前发布时手动提高了 `versionCode`，请检查新编号是否高于上次发布值。必要时用 `--version-code` 指定更大的编号。
 
 ## 首次初始化与版本更新
 

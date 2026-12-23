@@ -50,6 +50,7 @@ final class PackagedPayload {
     final String packId;
     final String appId;
     final String exe;
+    private final String command;
     final String cwd;
     final String screenSize;
     final boolean presentFlipInvert;
@@ -141,6 +142,9 @@ final class PackagedPayload {
         payloadLayout = "payload".equals(manifest.optString("layout"));
         require(launch.getJSONArray("args").length() == 0, "Phase 1 不支持 launch.args");
         exe = launchPath(string(launch, "exe"));
+        command = launch.has("exec") ? string(launch, "exec") : "";
+        require(command.length() < 4096 && command.indexOf('\0') < 0
+                && command.indexOf('\r') < 0 && command.indexOf('\n') < 0, "启动命令无效或过长");
         require(fold(exe).endsWith(".exe"), "launch.exe 必须是 EXE 文件");
         cwd = launch.has("cwd") ? launchPath(string(launch, "cwd")) : exe.substring(0, exe.lastIndexOf('/'));
         if (payloadLayout) {
@@ -355,7 +359,7 @@ final class PackagedPayload {
         }
         File configFile = paths.child(windows, "pack-launch.dat");
         require(type(configFile) == 0 || type(configFile) == OsConstants.S_IFREG, "启动配置路径无效");
-        byte[] launchConfig = update.launchData(exeDos(), cwdDos(), registry, configFile);
+        byte[] launchConfig = update.launchData(exeDos(), cwdDos(), command, registry, configFile);
         require(exeDos().length() < 4096 && cwdDos().length() < 4096, "Windows 启动路径过长");
         try (InputStream config = new java.io.ByteArrayInputStream(launchConfig)) {
             writeRuntimeFile(configFile, config);

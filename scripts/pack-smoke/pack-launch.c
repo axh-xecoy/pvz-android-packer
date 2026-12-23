@@ -1,11 +1,12 @@
-/* PE32 entry for packed games: all runtime paths are UTF-16, never shell text. */
+/* PE32 entry for packed games. Only an explicitly supplied command uses cmd.exe. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 
 #define CAP 4096
-#define CONFIG_UNITS (CAP * 2 + 256 * 4864)
+#define CONFIG_UNITS (CAP * 3 + 256 * 4864)
 static WCHAR config[CONFIG_UNITS + 1];
-static WCHAR command[CAP + 3];
+static WCHAR command[CAP + 64];
 
 static void fail(const WCHAR *message, DWORD error) {
     WCHAR text[256];
@@ -89,6 +90,28 @@ static void apply_registry(unsigned pos, unsigned n) {
     }
 }
 
+/* A non-interactive launcher may return immediately after starting the game. */
+static void wait_for_game(const WCHAR *target) {
+    const WCHAR *name = target;
+    for (const WCHAR *p = target; *p; ++p) if (*p == L'\\') name = p + 1;
+    HANDLE processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (processes == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W entry;
+    entry.dwSize = sizeof(entry);
+    HANDLE game = NULL;
+    if (Process32FirstW(processes, &entry)) do {
+        if (lstrcmpiW(entry.szExeFile, name) == 0) {
+            game = OpenProcess(SYNCHRONIZE, FALSE, entry.th32ProcessID);
+            if (game) break;
+        }
+    } while (Process32NextW(processes, &entry));
+    CloseHandle(processes);
+    if (game) {
+        WaitForSingleObject(game, INFINITE);
+        CloseHandle(game);
+    }
+}
+
 void WINAPI pack_entry(void) {
     HANDLE f = CreateFileW(L"C:\\windows\\pack-launch.dat", GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
     if (f == INVALID_HANDLE_VALUE) fail(L"Cannot open pack launch data:", GetLastError());
@@ -101,6 +124,7 @@ void WINAPI pack_entry(void) {
     unsigned pos = end + 1;
     WCHAR *cwd = field(&pos, n, CAP - 1);
     if (pos < end + 5) fail(L"Invalid pack launch data:", 3);
+    WCHAR *exec = field(&pos, n, CAP - 1);
     if (pos < n) {
         apply_registry(pos, n);
         // Consume before starting the game, even when Android restores the
@@ -109,18 +133,31 @@ void WINAPI pack_entry(void) {
                 !SetEndOfFile(f) || !FlushFileBuffers(f)) fail(L"Cannot finish registry initialization:", GetLastError());
     }
     CloseHandle(f);
-    command[0] = L'"';
-    for (unsigned i = 0; i < end; ++i) command[i + 1] = config[i];
-    command[end + 1] = L'"';
+    const WCHAR *application = config;
+    DWORD flags = 0;
+    unsigned i = 0;
+    if (*exec) {
+        application = L"C:\\windows\\system32\\cmd.exe";
+        flags = CREATE_NO_WINDOW;
+        const WCHAR *prefix = L"cmd.exe /d /s /c \"";
+        while (*prefix) command[i++] = *prefix++;
+        for (const WCHAR *p = exec; *p; ++p) command[i++] = *p;
+    } else {
+        command[i++] = L'"';
+        for (unsigned j = 0; j < end; ++j) command[i++] = config[j];
+    }
+    command[i++] = L'"';
+    command[i] = 0;
     STARTUPINFOW startup = {0};
     PROCESS_INFORMATION process;
     startup.cb = sizeof(startup);
-    if (!CreateProcessW(config, command, 0, 0, FALSE, 0, 0, cwd, &startup, &process))
+    if (!CreateProcessW(application, command, 0, 0, FALSE, flags, 0, cwd, &startup, &process))
         fail(L"CreateProcessW failed:", GetLastError());
     CloseHandle(process.hThread);
     WaitForSingleObject(process.hProcess, INFINITE);
     DWORD status = 1;
     GetExitCodeProcess(process.hProcess, &status);
     CloseHandle(process.hProcess);
+    if (*exec) wait_for_game(config);
     ExitProcess(status);
 }

@@ -4,11 +4,19 @@
 
 ## 1. 放入游戏文件
 
-仓库不包含游戏本体。把有权使用的游戏文件放到 `app/game/`，让 EXE 直接位于目录内。以本仓库配置为例，文件位置应为 `app/game/PlantsVsZombies.exe`，同目录放 `main.pak`、DLL、字体等配套文件。
+仓库不包含游戏本体。把有权使用的游戏文件放入 `app/game/`，保留原有目录结构。下面以 `PlantsVsZombies.exe` 为例。打包其他版本时，按实际文件名和资源目录调整。
+
+```text
+app/game/
+├── PlantsVsZombies.exe
+├── main.pak
+├── bass.dll
+└── fonts/
+```
 
 | 位置 | 如何填写 |
 | --- | --- |
-| [app/pack.json](app/pack.json) | 设置名称、安装 ID、版本和 EXE 路径 |
+| [app/pack.json](app/pack.json) | 设置名称、安装 ID、版本和启动方式 |
 | `app/icon.ico` | 可选。省略时先尝试从 EXE 提取图标，再回退到默认图标 |
 | [app/controls.json](app/controls.json) | 选择要显示的屏幕控件 |
 | `app/overlay/` | 可选。首次启动时按目录结构写入 Wine 的 C 盘。例如 `app/overlay/ProgramData/MyGame/options.ini` 会写入 `C:/ProgramData/MyGame/options.ini` |
@@ -16,24 +24,61 @@
 
 ## 2. 设置应用名和入口
 
-编辑 `app/pack.json`。下面是新项目的示例，打包自己的游戏时请换成自己的安装 ID。
+以下示例可以作为新项目的 `app/pack.json`。请换成自己的名称、安装 ID 和启动文件名。
+
+### 直接启动游戏
 
 ```json
 {
-  "name": "植物大战僵尸杂交版",
-  "shortName": "经典杂交版",
-  "id": "com.example.pvz",
+  "name": "我的植物大战僵尸改版",
+  "shortName": "我的改版",
+  "id": "com.example.mygame",
   "version": "1.0.0",
-  "exe": "D:/PvZ/PlantsVsZombies.exe"
+  "exec": "PlantsVsZombies.exe"
 }
 ```
 
-- **名称**　安装和加载时使用 `name`。桌面图标下使用可选的 `shortName`，省略时沿用全名。建议用 4～5 个汉字，减少桌面截断。
-- **路径**　`exe` 是游戏在容器里的路径。按上例，打包器将 `app/game/` 映射到 `D:/PvZ/`，无需再建一层 `PvZ` 文件夹。
-- **版本**　`version` 使用 SemVer，可在命令行用 `--version 1.2.3` 覆盖。通常自动生成 Android 版本编号。更新已有应用请检查 `versionCode` 大于上次发布值。
-- **安装 ID**　不同游戏使用不同的 `id`，各自的存档互相隔离。无需修改源码里的 `com.winlator`。自定义 ID 目前仅支持 Android 主用户。
+打包器默认把 `app/game/` 映射到 Wine 的 `D:\PvZ`，并在该目录下启动游戏。位于目录根部的文件只需写文件名。
 
-游戏里的「查看新版本」等按钮可以直接调用 Windows 的默认浏览器打开 HTTP 或 HTTPS 链接。打包版会把网址交给手机浏览器，无需在 `pack.json` 里配置更新地址。版本检测和链接内容由游戏决定。[查看调用示例和适用范围](docs/02-boot-flow.md#从游戏打开网页)
+| 字段 | 用途 |
+| --- | --- |
+| `name` | 安装界面和加载页显示的全名 |
+| `shortName` | 可选的桌面名称。省略时使用全名 |
+| `id` | Android 安装 ID。每款游戏应使用独立 ID，存档随应用隔离。自定义 ID 目前仅支持 Android 主用户 |
+| `version` | SemVer 版本号，也可用 `--version 1.2.3` 指定。通常自动生成 `versionCode`，覆盖升级时需高于上次发布值 |
+| `exec` | 在游戏目录中执行的 Windows 启动命令。省略时直接启动 `exe` |
+| `exe` | 只填游戏的 EXE 文件名，如 `PlantsVsZombies.exe`。用于识别游戏窗口、选择运行配置和提取图标。显式填写时优先使用 |
+
+直接启动游戏时，打包器可以从 `exec` 推断 `exe`。如果游戏就在 `game/` 根目录，也可以只写 `"exe": "PlantsVsZombies.exe"`。
+
+**路径和参数都写在 `exec` 里。** `exe` 不接受盘符、目录、`.\` 前缀或参数。JSON 中的反斜杠写成 `\\`。
+
+### 先执行脚本或启动器
+
+如果需要先执行 `app/game/start.bat`，再由脚本启动游戏，可这样填写。
+
+```json
+{
+  "name": "我的植物大战僵尸改版",
+  "id": "com.example.mygame",
+  "version": "1.0.0",
+  "exec": ".\\start.bat",
+  "exe": "PlantsVsZombies.exe"
+}
+```
+
+`start.bat` 可以从下面两行开始，按需在启动游戏前加入准备步骤。
+
+```bat
+@echo off
+PlantsVsZombies.exe
+```
+
+如果使用无交互启动器，把 `exec` 换成它的命令，例如 `"exec": "Launcher.exe --start"`，让 `exe` 保留实际游戏的文件名。脚本或启动器负责启动游戏，打包器不会再启动一次。加载页会等目标游戏出现可见画面，命令行窗口不会触发切换。
+
+### 在手机浏览器中打开网页
+
+当游戏通过 Windows 系统默认浏览器打开 HTTP 或 HTTPS 链接时，打包器会将网址转交给安卓系统，优先使用手机的默认浏览器。例如，游戏自行检测到新版本后，可以用这种方式跳转到发布页。无需在 `pack.json` 中配置网址。游戏内嵌的网页和普通网络请求不受影响。[查看调用示例](docs/02-boot-flow.md#从游戏打开网页)
 
 ## 3. 选择屏幕控件
 
@@ -83,7 +128,7 @@ python scripts/pack-game.py
 可以为每款游戏单独建一个目录。以下命令只需初始化一次。
 
 ```powershell
-python scripts/pack-game.py init 'D:\my-game' --name '我的游戏' --exe 'D:/Game/Game.exe'
+python scripts/pack-game.py init 'D:\my-game' --name '我的游戏' --exe 'Game.exe'
 # 将 Game.exe 和配套文件放入 D:\my-game\game\，再执行下面两行
 python scripts/pack-game.py 'D:\my-game' --version 1.2.3 --validate-only
 python scripts/pack-game.py 'D:\my-game' --version 1.2.3

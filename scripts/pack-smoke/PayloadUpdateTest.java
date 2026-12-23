@@ -49,18 +49,21 @@ public final class PayloadUpdateTest {
             assert Files.readString(save).equals("player");
         }
 
-        byte[] header = (EXE + '\0' + CWD + '\0').getBytes(StandardCharsets.UTF_16LE);
-        byte[] pending = initial.launchData(EXE, CWD, ROW, config);
-        assert Arrays.equals(pending, (EXE + '\0' + CWD + '\0' + ROW).getBytes(StandardCharsets.UTF_16LE));
+        String command = ".\\启动.bat";
+        byte[] header = (EXE + '\0' + CWD + '\0' + command + '\0').getBytes(StandardCharsets.UTF_16LE);
+        assert Arrays.equals((EXE + '\0' + CWD + "\0\0").getBytes(StandardCharsets.UTF_16LE),
+                upgrade.launchData(EXE, CWD, "", "", config));
+        byte[] pending = initial.launchData(EXE, CWD, command, ROW, config);
+        assert Arrays.equals(pending, (EXE + '\0' + CWD + '\0' + command + '\0' + ROW).getBytes(StandardCharsets.UTF_16LE));
         Files.write(config.toPath(), pending);
-        assert Arrays.equals(pending, restart.launchData(EXE, CWD, ROW, config));
-        assert Arrays.equals(header, upgrade.launchData(EXE, CWD, ROW, config));
+        assert Arrays.equals(pending, restart.launchData(EXE, CWD, command, ROW, config));
+        assert Arrays.equals(header, upgrade.launchData(EXE, CWD, command, ROW, config));
         // The Wine helper consumes the tail before starting the EXE.
         Files.write(config.toPath(), header);
-        assert Arrays.equals(header, restart.launchData(EXE, CWD, ROW, config));
+        assert Arrays.equals(header, restart.launchData(EXE, CWD, command, ROW, config));
         Files.delete(config.toPath());
-        assert Arrays.equals(header, restart.launchData(EXE, CWD, ROW, config));
-        assert Arrays.equals(header, upgrade.launchData(EXE, CWD, ROW + ROW, config));
+        assert Arrays.equals(header, restart.launchData(EXE, CWD, command, ROW, config));
+        assert Arrays.equals(header, upgrade.launchData(EXE, CWD, command, ROW + ROW, config));
 
         initial.replaceGame(root.toFile(), game.toFile(), stage -> {
             Files.writeString(stage.toPath().resolve("Game.exe"), "v1");
