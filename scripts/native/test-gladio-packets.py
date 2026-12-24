@@ -11,6 +11,7 @@ PRELUDE = r"""
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "request_codes.h"
 #define HEADER_SIZE 6
 #define ENSURE_ARRAY_CAPACITY(n, cap, buf, unit) assert((n) <= (cap))
 typedef struct {atomic_uint *head,*tail; unsigned char *buffer; uint32_t bufferSize;} RingBuffer;
@@ -56,7 +57,7 @@ int main(void) {
 #endif
         assert(tail-head==HEADER_SIZE+(unsigned)n);
         short code=0;
-        assert(gl_recv(&r,&code,&a));
+        assert(gl_recv(&r,&code,&a,offset & 1 ? REQUEST_CODE_GL_GET_UNIFORM_LOCATION : 0));
         if(contiguous) assert(!reads);
         assert(code==321 && a.position==0 && a.size==n && head==tail);
         assert(!memcmp(src,dst,n));
@@ -64,20 +65,25 @@ int main(void) {
     head=tail=7;
     assert(gl_send(&r,11,src,8));
     assert(gl_send(&r,12,src+8,29));
-    assert(gl_recv(&r,NULL,&a) && a.size==8 && !memcmp(src,dst,8));
-    assert(gl_recv(&r,NULL,&a) && a.size==29 && !memcmp(src+8,dst,29));
+    assert(gl_recv(&r,NULL,&a,0) && a.size==8 && !memcmp(src,dst,8));
+    assert(gl_recv(&r,NULL,&a,11) && a.size==29 && !memcmp(src+8,dst,29));
     /* Old writer with just the header published must release it before
        waiting for the full-ring payload (mock read returns false). */
     head=tail=0;
     int length=64;
     short code=5;
     assert(RingBuffer_write(&r,&code,2) && RingBuffer_write(&r,&length,4));
-    assert(!gl_recv(&r,NULL,&a) && head==tail);
+    assert(!gl_recv(&r,NULL,&a,0) && head==tail);
     assert(!sleeps);
     flags_for_test=RING_STATUS_PACKET_MODE;
-    assert(!gl_recv(&r,NULL,&a) && sleeps==1);
+    assert(!gl_recv(&r,NULL,&a,REQUEST_CODE_GL_GET_UNIFORM_LOCATION) && !sleeps);
+    assert(!gl_recv(&r,NULL,&a,REQUEST_CODE_GL_GET_INTERNALFORMATIV) && !sleeps);
+    assert(!gl_recv(&r,NULL,&a,REQUEST_CODE_SWAP_DISPLAY_BUFFERS) && sleeps==1);
+    /* An incomplete payload still sleeps once, even after a query. */
+    assert(RingBuffer_write(&r,&code,2) && RingBuffer_write(&r,&length,4));
+    assert(!gl_recv(&r,NULL,&a,REQUEST_CODE_GL_GET_UNIFORM_LOCATION) && head==tail && sleeps==2);
     flags_for_test|=RING_STATUS_EXIT;
-    assert(!gl_recv(&r,NULL,&a) && sleeps==1);
+    assert(!gl_recv(&r,NULL,&a,0) && sleeps==2);
 }
 """
 
@@ -98,5 +104,7 @@ if __name__ == "__main__":
         for flags in ([], ["-DPVZ_PACKET_MODE"]):
             # Windows may keep the previous executable mapped briefly after exit.
             exe = source.with_name("packet.exe" if flags else "stream.exe")
-            subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Werror", *flags, str(source), "-o", str(exe)], check=True)
+            headers = ROOT / "winlator/app/src/main/cpp/gladiorenderer/include"
+            subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Werror", "-I", str(headers),
+                            *flags, str(source), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)

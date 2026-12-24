@@ -40,5 +40,6 @@ with tempfile.TemporaryDirectory() as directory:
     source = Path(directory) / "test.c"
     exe = source.with_suffix(".exe")
     source.write_text(code, encoding="utf8")
-    subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Werror", str(source), "-o", str(exe)], check=True)
+    subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Werror", "-I", str(server / "include"),
+                    str(source), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

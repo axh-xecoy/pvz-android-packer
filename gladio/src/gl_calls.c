@@ -2596,9 +2596,19 @@ void glGetIntegeri_vEXT(GLenum target, GLuint index, GLint* data) {
 
 void glGetIntegerv(GLenum pname, GLint* data) {
     GL_CALL_LOCK();
+    /* Wine repeatedly walks the extension list during adapter discovery.
+       Its length is fixed for the lifetime of the GLX context. */
+    GLXContext ctx = pname == GL_NUM_EXTENSIONS ? currentGLContext->glxContext : NULL;
+    if (ctx && ctx->extensionCount > 0) {
+        *data = ctx->extensionCount;
+        GL_CALL_UNLOCK();
+        return;
+    }
     GL_SEND_CHECKED(REQUEST_CODE_GL_GET_INTEGERV, &pname, sizeof(GLenum));
     GL_RECV_CHECKED();
     memcpy(data, inputBuffer.buffer, inputBuffer.size);
+    if (ctx && inputBuffer.size == sizeof(GLint) && *data > 0)
+        ctx->extensionCount = *data;
     GL_CALL_UNLOCK();
 }
 

@@ -47,7 +47,7 @@
 
 #define GL_RECV_CHECKED(...) \
     do { \
-        if (!gl_recv(currentGLContext->clientRing, NULL, &inputBuffer)) { \
+        if (!gl_recv(currentGLContext->clientRing, NULL, &inputBuffer, 0)) { \
             GL_CALL_UNLOCK(); \
             return __VA_OPT__(GL_FALSE); \
         } \
@@ -136,7 +136,7 @@ static inline bool gl_read_request(RingBuffer* ring, void* data, uint32_t size) 
     return RingBuffer_read(ring, data, size);
 }
 
-static inline bool gl_recv(RingBuffer* ring, short* outRequestCode, ArrayBuffer* data) {
+static inline bool gl_recv(RingBuffer* ring, short* outRequestCode, ArrayBuffer* data, short previousRequest) {
     /* The producer can still publish header and data separately. Consume
        only complete contiguous packets here. A partial or wrapped packet
        must release the header first, using the original split reader. */
@@ -161,7 +161,13 @@ static inline bool gl_recv(RingBuffer* ring, short* outRequestCode, ArrayBuffer*
         }
     }
     char header[HEADER_SIZE] = {0};
-    bool result = gl_read_request(ring, header, HEADER_SIZE);
+    /* Wine enumerates formats and shader uniforms synchronously. After replying,
+       the next header usually arrives within microseconds. Skip just the optional
+       sleep for that header, retaining the exit-aware ring wait and payload path. */
+    bool query = previousRequest == REQUEST_CODE_GL_GET_UNIFORM_LOCATION ||
+                 previousRequest == REQUEST_CODE_GL_GET_INTERNALFORMATIV;
+    bool result = query ? RingBuffer_read(ring, header, HEADER_SIZE)
+                        : gl_read_request(ring, header, HEADER_SIZE);
     if (!result) return false;
 
     if (outRequestCode) memcpy(outRequestCode, header, sizeof(*outRequestCode));

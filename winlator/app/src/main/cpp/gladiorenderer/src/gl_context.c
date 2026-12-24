@@ -324,7 +324,7 @@ static void* requestHandlerThread(void* param) {
     GLContext* context = param;
     bgraPackEnabled = context->enableBgraPack;
     loadJMethods(&context->jmethods);
-    short requestCode;
+    short requestCode = 0;
     unsigned long long lastSwapNanos = 0;
     int lastSwapDrawable = 0;
     PerfRequestThread perfThread = {.thread = pthread_self()};
@@ -339,7 +339,7 @@ static void* requestHandlerThread(void* param) {
     while (context->running) {
         int recvPerfOn = glPerfEnabled();
         unsigned long long recvStart = recvPerfOn ? nowNanos() : 0;
-        bool received = gl_recv(context->serverRing, &requestCode, &context->inputBuffer);
+        bool received = gl_recv(context->serverRing, &requestCode, &context->inputBuffer, requestCode);
         unsigned long long recvEnd = recvPerfOn ? nowNanos() : 0;
         if (recvPerfOn) {
             __atomic_fetch_add(&g_recvCount, 1, __ATOMIC_RELAXED);

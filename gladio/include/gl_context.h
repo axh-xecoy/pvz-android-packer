@@ -8,6 +8,8 @@ typedef struct __GLXcontextRec {
     int id;
     GLXDrawable drawable;
     GLClientState clientState;
+    /* Zero until the first successful extension count query on this context. */
+    GLint extensionCount;
 } __GLXcontextRec;
 
 typedef struct CommandBuffer {
