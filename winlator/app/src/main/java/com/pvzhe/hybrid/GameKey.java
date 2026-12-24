@@ -37,6 +37,7 @@ final class GameKey extends TextView {
         setTextSize(TypedValue.COMPLEX_UNIT_DIP, pad ? (single ? 22 : 17) : (single ? 15 : 12));
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_pressed}, keyBackground(0xff146681, pad));
+        if (pad) bg.addState(new int[]{android.R.attr.state_selected}, keyBackground(0xdd146681, true));
         bg.addState(new int[0], keyBackground(pad ? 0x77000000 : 0xf3343e4c, pad));
         setBackground(bg);
     }

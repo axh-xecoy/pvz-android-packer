@@ -1030,7 +1030,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // graphics library independently of the player's Wine prefix.
         boolean classicGladio = GraphicsDrivers.GLADIO.equals(graphicsDriver[1])
                 && getIntent().getBooleanExtra("classic_gladio", false);
-        String classicSuffix = getIntent().getBooleanExtra("optimized_classic", false) ? "-pvz2" : "-pvz1";
+        String classicSuffix = getIntent().getBooleanExtra("optimized_classic", false) ? "-pvz3" : "-pvz1";
         String glVersion = classicGladio ? DefaultVersion.GLADIO + classicSuffix : DefaultVersion.valueOf(graphicsDriver[1]);
         cacheId += "-"+graphicsDriver[1]+"-"+glVersion;
 
