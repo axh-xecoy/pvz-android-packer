@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" font-family="Microsoft YaHei, sans-serif" fill="#163143">
+<rect width="960" height="520" rx="16" fill="#f5f8fa"/>
+<text x="32" y="37" font-size="21" font-weight="700">片头前 7 秒  ·  超过 75 毫秒的画面间隔</text>
+<text x="32" y="65" font-size="14" font-weight="400">每行代表一次启动，色块宽度表示这次停顿的持续时间。时间从加载层揭开算起。</text>
+<path stroke="#d3dfe7" d="M165 101V498"/>
+<text x="160" y="93" font-size="14" font-weight="400">0 s</text>
+<path stroke="#d3dfe7" d="M268 101V498"/>
+<text x="263" y="93" font-size="14" font-weight="400">1 s</text>
+<path stroke="#d3dfe7" d="M371 101V498"/>
+<text x="366" y="93" font-size="14" font-weight="400">2 s</text>
+<path stroke="#d3dfe7" d="M474 101V498"/>
+<text x="469" y="93" font-size="14" font-weight="400">3 s</text>
+<path stroke="#d3dfe7" d="M577 101V498"/>
+<text x="572" y="93" font-size="14" font-weight="400">4 s</text>
+<path stroke="#d3dfe7" d="M680 101V498"/>
+<text x="675" y="93" font-size="14" font-weight="400">5 s</text>
+<path stroke="#d3dfe7" d="M783 101V498"/>
+<text x="778" y="93" font-size="14" font-weight="400">6 s</text>
+<path stroke="#d3dfe7" d="M886 101V498"/>
+<text x="881" y="93" font-size="14" font-weight="400">7 s</text>
+<text x="31" y="123" font-size="16" font-weight="700">天玑 9400+</text>
+<text x="32" y="149" font-size="13" font-weight="400">优化前   1</text>
+<rect x="165" y="137" width="721" height="14" fill="#e5ecf0"/>
+<rect x="215.58" y="137" width="11.91" height="14" rx="2" fill="#c25129"><title>0.49 s · 115.7 ms</title></rect>
+<rect x="227.50" y="137" width="17.02" height="14" rx="2" fill="#c25129"><title>0.61 s · 165.2 ms</title></rect>
+<rect x="264.94" y="137" width="8.51" height="14" rx="2" fill="#c25129"><title>0.97 s · 82.6 ms</title></rect>
+<rect x="273.45" y="137" width="10.21" height="14" rx="2" fill="#c25129"><title>1.05 s · 99.2 ms</title></rect>
+<rect x="309.19" y="137" width="23.83" height="14" rx="2" fill="#c25129"><title>1.40 s · 231.4 ms</title></rect>
+<rect x="355.16" y="137" width="10.22" height="14" rx="2" fill="#c25129"><title>1.85 s · 99.2 ms</title></rect>
+<rect x="365.37" y="137" width="11.92" height="14" rx="2" fill="#c25129"><title>1.95 s · 115.7 ms</title></rect>
+<rect x="397.71" y="137" width="39.14" height="14" rx="2" fill="#c25129"><title>2.26 s · 380.0 ms</title></rect>
+<rect x="436.86" y="137" width="17.02" height="14" rx="2" fill="#c25129"><title>2.64 s · 165.2 ms</title></rect>
+<rect x="476.00" y="137" width="10.20" height="14" rx="2" fill="#c25129"><title>3.02 s · 99.0 ms</title></rect>
+<rect x="486.20" y="137" width="8.51" height="14" rx="2" fill="#c25129"><title>3.12 s · 82.6 ms</title></rect>
+<rect x="675.08" y="137" width="23.83" height="14" rx="2" fill="#c25129"><title>4.95 s · 231.3 ms</title></rect>
+<text x="898" y="150" font-size="13" font-weight="600">12 次</text>
+<text x="32" y="173" font-size="13" font-weight="400">优化前   2</text>
+<rect x="165" y="161" width="721" height="14" fill="#e5ecf0"/>
+<rect x="215.55" y="161" width="11.90" height="14" rx="2" fill="#c25129"><title>0.49 s · 115.6 ms</title></rect>
+<rect x="227.46" y="161" width="8.50" height="14" rx="2" fill="#c25129"><title>0.61 s · 82.6 ms</title></rect>
+<rect x="256.37" y="161" width="8.50" height="14" rx="2" fill="#c25129"><title>0.89 s · 82.6 ms</title></rect>
+<rect x="264.87" y="161" width="10.21" height="14" rx="2" fill="#c25129"><title>0.97 s · 99.1 ms</title></rect>
+<rect x="295.50" y="161" width="10.21" height="14" rx="2" fill="#c25129"><title>1.27 s · 99.1 ms</title></rect>
+<rect x="305.70" y="161" width="11.91" height="14" rx="2" fill="#c25129"><title>1.37 s · 115.6 ms</title></rect>
+<rect x="343.14" y="161" width="22.13" height="14" rx="2" fill="#c25129"><title>1.73 s · 214.8 ms</title></rect>
+<rect x="385.70" y="161" width="11.91" height="14" rx="2" fill="#c25129"><title>2.14 s · 115.6 ms</title></rect>
+<rect x="397.60" y="161" width="20.42" height="14" rx="2" fill="#c25129"><title>2.26 s · 198.2 ms</title></rect>
+<rect x="418.02" y="161" width="20.42" height="14" rx="2" fill="#c25129"><title>2.46 s · 198.2 ms</title></rect>
+<rect x="438.44" y="161" width="17.01" height="14" rx="2" fill="#c25129"><title>2.65 s · 165.2 ms</title></rect>
+<rect x="678.30" y="161" width="28.92" height="14" rx="2" fill="#c25129"><title>4.98 s · 280.8 ms</title></rect>
+<text x="898" y="174" font-size="13" font-weight="600">12 次</text>
+<text x="32" y="197" font-size="13" font-weight="400">优化前   3</text>
+<rect x="165" y="185" width="721" height="14" fill="#e5ecf0"/>
+<rect x="213.88" y="185" width="17.01" height="14" rx="2" fill="#c25129"><title>0.47 s · 165.1 ms</title></rect>
+<rect x="251.30" y="185" width="10.21" height="14" rx="2" fill="#c25129"><title>0.84 s · 99.2 ms</title></rect>
+<rect x="261.51" y="185" width="8.50" height="14" rx="2" fill="#c25129"><title>0.94 s · 82.5 ms</title></rect>
+<rect x="297.23" y="185" width="23.81" height="14" rx="2" fill="#c25129"><title>1.28 s · 231.2 ms</title></rect>
+<rect x="341.44" y="185" width="11.91" height="14" rx="2" fill="#c25129"><title>1.71 s · 115.6 ms</title></rect>
+<rect x="353.35" y="185" width="13.60" height="14" rx="2" fill="#c25129"><title>1.83 s · 132.1 ms</title></rect>
+<rect x="387.37" y="185" width="13.61" height="14" rx="2" fill="#c25129"><title>2.16 s · 132.1 ms</title></rect>
+<rect x="400.98" y="185" width="22.11" height="14" rx="2" fill="#c25129"><title>2.29 s · 214.6 ms</title></rect>
+<rect x="423.08" y="185" width="22.11" height="14" rx="2" fill="#c25129"><title>2.51 s · 214.7 ms</title></rect>
+<rect x="445.20" y="185" width="15.31" height="14" rx="2" fill="#c25129"><title>2.72 s · 148.6 ms</title></rect>
+<rect x="678.23" y="185" width="25.52" height="14" rx="2" fill="#c25129"><title>4.98 s · 247.7 ms</title></rect>
+<text x="898" y="198" font-size="13" font-weight="600">11 次</text>
+<text x="32" y="227" font-size="13" font-weight="400">优化后   1</text>
+<rect x="165" y="215" width="721" height="14" fill="#e5ecf0"/>
+<rect x="382.26" y="215" width="15.31" height="14" rx="2" fill="#18796a"><title>2.11 s · 148.6 ms</title></rect>
+<rect x="610.13" y="215" width="20.40" height="14" rx="2" fill="#18796a"><title>4.32 s · 198.1 ms</title></rect>
+<text x="898" y="228" font-size="13" font-weight="600">2 次</text>
+<text x="32" y="251" font-size="13" font-weight="400">优化后   2</text>
+<rect x="165" y="239" width="721" height="14" fill="#e5ecf0"/>
+<rect x="385.53" y="239" width="10.20" height="14" rx="2" fill="#18796a"><title>2.14 s · 99.1 ms</title></rect>
+<rect x="395.73" y="239" width="11.91" height="14" rx="2" fill="#18796a"><title>2.24 s · 115.6 ms</title></rect>
+<rect x="667.86" y="239" width="27.21" height="14" rx="2" fill="#18796a"><title>4.88 s · 264.2 ms</title></rect>
+<text x="898" y="252" font-size="13" font-weight="600">3 次</text>
+<text x="32" y="275" font-size="13" font-weight="400">优化后   3</text>
+<rect x="165" y="263" width="721" height="14" fill="#e5ecf0"/>
+<rect x="380.56" y="263" width="8.50" height="14" rx="2" fill="#18796a"><title>2.09 s · 82.5 ms</title></rect>
+<rect x="623.68" y="263" width="23.80" height="14" rx="2" fill="#18796a"><title>4.45 s · 231.1 ms</title></rect>
+<text x="898" y="276" font-size="13" font-weight="600">2 次</text>
+<text x="31" y="329" font-size="16" font-weight="700">骁龙 695</text>
+<text x="32" y="355" font-size="13" font-weight="400">优化前   1</text>
+<rect x="165" y="343" width="721" height="14" fill="#e5ecf0"/>
+<rect x="244.00" y="343" width="8.60" height="14" rx="2" fill="#c25129"><title>0.77 s · 83.5 ms</title></rect>
+<rect x="252.60" y="343" width="8.61" height="14" rx="2" fill="#c25129"><title>0.85 s · 83.6 ms</title></rect>
+<rect x="288.77" y="343" width="22.36" height="14" rx="2" fill="#c25129"><title>1.20 s · 217.1 ms</title></rect>
+<rect x="333.48" y="343" width="12.05" height="14" rx="2" fill="#c25129"><title>1.64 s · 117.0 ms</title></rect>
+<rect x="345.52" y="343" width="12.06" height="14" rx="2" fill="#c25129"><title>1.75 s · 117.1 ms</title></rect>
+<rect x="379.94" y="343" width="12.06" height="14" rx="2" fill="#c25129"><title>2.09 s · 117.1 ms</title></rect>
+<rect x="392.00" y="343" width="13.76" height="14" rx="2" fill="#c25129"><title>2.20 s · 133.6 ms</title></rect>
+<rect x="421.24" y="343" width="17.21" height="14" rx="2" fill="#c25129"><title>2.49 s · 167.1 ms</title></rect>
+<rect x="438.45" y="343" width="22.37" height="14" rx="2" fill="#c25129"><title>2.65 s · 217.1 ms</title></rect>
+<rect x="460.82" y="343" width="15.49" height="14" rx="2" fill="#c25129"><title>2.87 s · 150.3 ms</title></rect>
+<rect x="476.30" y="343" width="17.21" height="14" rx="2" fill="#c25129"><title>3.02 s · 167.1 ms</title></rect>
+<rect x="503.84" y="343" width="12.05" height="14" rx="2" fill="#c25129"><title>3.29 s · 117.0 ms</title></rect>
+<rect x="515.88" y="343" width="13.76" height="14" rx="2" fill="#c25129"><title>3.41 s · 133.6 ms</title></rect>
+<rect x="675.92" y="343" width="39.62" height="14" rx="2" fill="#c25129"><title>4.96 s · 384.7 ms</title></rect>
+<text x="898" y="356" font-size="13" font-weight="600">14 次</text>
+<text x="32" y="379" font-size="13" font-weight="400">优化前   2</text>
+<rect x="165" y="367" width="721" height="14" fill="#e5ecf0"/>
+<rect x="229.69" y="367" width="10.33" height="14" rx="2" fill="#c25129"><title>0.63 s · 100.3 ms</title></rect>
+<rect x="240.02" y="367" width="10.32" height="14" rx="2" fill="#c25129"><title>0.73 s · 100.2 ms</title></rect>
+<rect x="276.16" y="367" width="20.64" height="14" rx="2" fill="#c25129"><title>1.08 s · 200.4 ms</title></rect>
+<rect x="317.45" y="367" width="12.04" height="14" rx="2" fill="#c25129"><title>1.48 s · 116.9 ms</title></rect>
+<rect x="329.49" y="367" width="10.32" height="14" rx="2" fill="#c25129"><title>1.60 s · 100.2 ms</title></rect>
+<rect x="362.23" y="367" width="10.28" height="14" rx="2" fill="#c25129"><title>1.91 s · 99.9 ms</title></rect>
+<rect x="372.52" y="367" width="8.60" height="14" rx="2" fill="#c25129"><title>2.01 s · 83.5 ms</title></rect>
+<rect x="403.49" y="367" width="22.37" height="14" rx="2" fill="#c25129"><title>2.32 s · 217.2 ms</title></rect>
+<rect x="425.86" y="367" width="29.25" height="14" rx="2" fill="#c25129"><title>2.53 s · 284.0 ms</title></rect>
+<rect x="455.12" y="367" width="15.49" height="14" rx="2" fill="#c25129"><title>2.82 s · 150.4 ms</title></rect>
+<rect x="470.61" y="367" width="15.48" height="14" rx="2" fill="#c25129"><title>2.97 s · 150.3 ms</title></rect>
+<rect x="491.25" y="367" width="12.05" height="14" rx="2" fill="#c25129"><title>3.17 s · 117.0 ms</title></rect>
+<rect x="503.30" y="367" width="10.33" height="14" rx="2" fill="#c25129"><title>3.28 s · 100.3 ms</title></rect>
+<rect x="665.05" y="367" width="39.58" height="14" rx="2" fill="#c25129"><title>4.85 s · 384.2 ms</title></rect>
+<text x="898" y="380" font-size="13" font-weight="600">14 次</text>
+<text x="32" y="403" font-size="13" font-weight="400">优化前   3</text>
+<rect x="165" y="391" width="721" height="14" fill="#e5ecf0"/>
+<rect x="222.82" y="391" width="12.05" height="14" rx="2" fill="#c25129"><title>0.56 s · 117.0 ms</title></rect>
+<rect x="234.87" y="391" width="12.04" height="14" rx="2" fill="#c25129"><title>0.68 s · 116.9 ms</title></rect>
+<rect x="272.72" y="391" width="17.21" height="14" rx="2" fill="#c25129"><title>1.05 s · 167.1 ms</title></rect>
+<rect x="312.30" y="391" width="12.05" height="14" rx="2" fill="#c25129"><title>1.43 s · 117.0 ms</title></rect>
+<rect x="324.35" y="391" width="13.76" height="14" rx="2" fill="#c25129"><title>1.55 s · 133.6 ms</title></rect>
+<rect x="360.53" y="391" width="10.28" height="14" rx="2" fill="#c25129"><title>1.90 s · 99.8 ms</title></rect>
+<rect x="370.81" y="391" width="8.61" height="14" rx="2" fill="#c25129"><title>2.00 s · 83.5 ms</title></rect>
+<rect x="405.23" y="391" width="43.02" height="14" rx="2" fill="#c25129"><title>2.33 s · 417.6 ms</title></rect>
+<rect x="448.24" y="391" width="20.66" height="14" rx="2" fill="#c25129"><title>2.75 s · 200.5 ms</title></rect>
+<rect x="468.90" y="391" width="10.32" height="14" rx="2" fill="#c25129"><title>2.95 s · 100.2 ms</title></rect>
+<rect x="492.99" y="391" width="8.60" height="14" rx="2" fill="#c25129"><title>3.18 s · 83.5 ms</title></rect>
+<rect x="501.59" y="391" width="13.77" height="14" rx="2" fill="#c25129"><title>3.27 s · 133.7 ms</title></rect>
+<rect x="665.06" y="391" width="39.58" height="14" rx="2" fill="#c25129"><title>4.85 s · 384.3 ms</title></rect>
+<text x="898" y="404" font-size="13" font-weight="600">13 次</text>
+<text x="32" y="433" font-size="13" font-weight="400">优化后   1</text>
+<rect x="165" y="421" width="721" height="14" fill="#e5ecf0"/>
+<rect x="302.00" y="421" width="10.33" height="14" rx="2" fill="#18796a"><title>1.33 s · 100.2 ms</title></rect>
+<rect x="363.95" y="421" width="12.04" height="14" rx="2" fill="#18796a"><title>1.93 s · 116.9 ms</title></rect>
+<rect x="381.20" y="421" width="8.56" height="14" rx="2" fill="#18796a"><title>2.10 s · 83.1 ms</title></rect>
+<rect x="389.76" y="421" width="13.77" height="14" rx="2" fill="#18796a"><title>2.18 s · 133.7 ms</title></rect>
+<rect x="623.80" y="421" width="27.53" height="14" rx="2" fill="#18796a"><title>4.45 s · 267.3 ms</title></rect>
+<rect x="816.52" y="421" width="8.60" height="14" rx="2" fill="#18796a"><title>6.33 s · 83.5 ms</title></rect>
+<text x="898" y="434" font-size="13" font-weight="600">6 次</text>
+<text x="32" y="457" font-size="13" font-weight="400">优化后   2</text>
+<rect x="165" y="445" width="721" height="14" fill="#e5ecf0"/>
+<rect x="217.68" y="445" width="8.61" height="14" rx="2" fill="#18796a"><title>0.51 s · 83.6 ms</title></rect>
+<rect x="389.76" y="445" width="10.33" height="14" rx="2" fill="#18796a"><title>2.18 s · 100.2 ms</title></rect>
+<rect x="400.09" y="445" width="15.49" height="14" rx="2" fill="#18796a"><title>2.28 s · 150.3 ms</title></rect>
+<rect x="634.12" y="445" width="49.91" height="14" rx="2" fill="#18796a"><title>4.55 s · 484.5 ms</title></rect>
+<text x="898" y="458" font-size="13" font-weight="600">4 次</text>
+<text x="32" y="481" font-size="13" font-weight="400">优化后   3</text>
+<rect x="165" y="469" width="721" height="14" fill="#e5ecf0"/>
+<rect x="305.44" y="469" width="12.05" height="14" rx="2" fill="#18796a"><title>1.36 s · 117.0 ms</title></rect>
+<rect x="338.14" y="469" width="8.60" height="14" rx="2" fill="#18796a"><title>1.68 s · 83.5 ms</title></rect>
+<rect x="417.30" y="469" width="24.09" height="14" rx="2" fill="#18796a"><title>2.45 s · 233.9 ms</title></rect>
+<rect x="441.39" y="469" width="12.04" height="14" rx="2" fill="#18796a"><title>2.68 s · 116.9 ms</title></rect>
+<rect x="453.43" y="469" width="12.05" height="14" rx="2" fill="#18796a"><title>2.80 s · 116.9 ms</title></rect>
+<rect x="658.22" y="469" width="37.84" height="14" rx="2" fill="#18796a"><title>4.79 s · 367.4 ms</title></rect>
+<text x="898" y="482" font-size="13" font-weight="600">6 次</text>
+</svg>

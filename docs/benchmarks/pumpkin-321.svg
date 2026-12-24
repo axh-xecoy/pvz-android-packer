@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="505" viewBox="0 0 940 505" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="14" fill="#1a3147">
+<title>忧郁南瓜头 3 · 60 秒实机呈现</title>
+<rect width="940" height="505" fill="#f9fbfd"/>
+<text x="34" y="35" font-size="21" font-weight="bold">忧郁南瓜头 3   /   续局后 60 秒</text>
+<text x="34" y="65" >每秒实际呈现次数 · SurfaceFlinger</text>
+<path d="M76 271L884 271" stroke="#dce5ee"/>
+<text x="62" y="276" text-anchor="end">0</text>
+<path d="M76 226L884 226" stroke="#dce5ee"/>
+<text x="62" y="231" text-anchor="end">15</text>
+<path d="M76 181L884 181" stroke="#dce5ee"/>
+<text x="62" y="186" text-anchor="end">30</text>
+<path d="M76 136L884 136" stroke="#dce5ee"/>
+<text x="62" y="141" text-anchor="end">45</text>
+<path d="M76 91L884 91" stroke="#dce5ee"/>
+<text x="62" y="96" text-anchor="end">60</text>
+<text x="76.0" y="295" text-anchor="middle">0 s</text>
+<text x="210.66666666666666" y="295" text-anchor="middle">10 s</text>
+<text x="345.3333333333333" y="295" text-anchor="middle">20 s</text>
+<text x="480.0" y="295" text-anchor="middle">30 s</text>
+<text x="614.6666666666666" y="295" text-anchor="middle">40 s</text>
+<text x="749.3333333333334" y="295" text-anchor="middle">50 s</text>
+<text x="884.0" y="295" text-anchor="middle">60 s</text>
+<text x="34" y="341" >帧间隔分布 · 各档占本机全部间隔的比例</text>
+<text x="564" y="65" fill="#b55216" font-weight="bold">骁龙 695   10.37 FPS</text>
+<polyline points="82.7,247 96.2,235 109.7,247 123.1,241 136.6,247 150.1,241 163.5,244 177.0,241 190.5,238 203.9,247 217.4,238 230.9,250 244.3,238 257.8,241 271.3,235 284.7,235 298.2,238 311.7,241 325.1,244 338.6,241 352.1,241 365.5,241 379.0,238 392.5,241 405.9,244 419.4,241 432.9,238 446.3,232 459.8,238 473.3,241 486.7,244 500.2,235 513.7,235 527.1,235 540.6,241 554.1,241 567.5,241 581.0,238 594.5,244 607.9,244 621.4,241 634.9,247 648.3,244 661.8,244 675.3,244 688.7,241 702.2,244 715.7,235 729.1,241 742.6,238 756.1,244 769.5,235 783.0,238 796.5,226 809.9,241 823.4,223 836.9,241 850.3,229 863.8,238 877.3,235" fill="none" stroke="#b55216" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="72" y="451.68" width="38" height="0.32" fill="#b55216"/>
+<text x="91" y="446" fill="#b55216" font-size="12" text-anchor="middle">0.3%</text>
+<text x="113" y="478" font-size="13" text-anchor="middle">0–20 ms</text>
+<rect x="193" y="451.36" width="38" height="0.64" fill="#b55216"/>
+<text x="212" y="445" fill="#b55216" font-size="12" text-anchor="middle">0.6%</text>
+<text x="234" y="478" font-size="13" text-anchor="middle">20–35 ms</text>
+<rect x="314" y="451.84" width="38" height="0.16" fill="#b55216"/>
+<text x="333" y="446" fill="#b55216" font-size="12" text-anchor="middle">0.2%</text>
+<text x="355" y="478" font-size="13" text-anchor="middle">35–50 ms</text>
+<rect x="435" y="440.26" width="38" height="11.74" fill="#b55216"/>
+<text x="454" y="434" fill="#b55216" font-size="12" text-anchor="middle">11.7%</text>
+<text x="476" y="478" font-size="13" text-anchor="middle">50–75 ms</text>
+<rect x="556" y="422.74" width="38" height="29.26" fill="#b55216"/>
+<text x="575" y="417" fill="#b55216" font-size="12" text-anchor="middle">29.3%</text>
+<text x="597" y="478" font-size="13" text-anchor="middle">75–100 ms</text>
+<rect x="677" y="395.89" width="38" height="56.11" fill="#b55216"/>
+<text x="696" y="390" fill="#b55216" font-size="12" text-anchor="middle">56.1%</text>
+<text x="718" y="478" font-size="13" text-anchor="middle">100–150 ms</text>
+<rect x="798" y="450.23" width="38" height="1.77" fill="#b55216"/>
+<text x="817" y="444" fill="#b55216" font-size="12" text-anchor="middle">1.8%</text>
+<text x="839" y="478" font-size="13" text-anchor="middle">≥150 ms</text>
+<text x="745" y="65" fill="#007c78" font-weight="bold">天玑 9400+   45.94 FPS</text>
+<polyline points="82.7,124 96.2,151 109.7,133 123.1,145 136.6,148 150.1,127 163.5,127 177.0,109 190.5,142 203.9,118 217.4,172 230.9,112 244.3,112 257.8,112 271.3,112 284.7,136 298.2,148 311.7,154 325.1,142 338.6,154 352.1,139 365.5,154 379.0,136 392.5,151 405.9,118 419.4,139 432.9,106 446.3,151 459.8,136 473.3,160 486.7,145 500.2,151 513.7,151 527.1,136 540.6,157 554.1,157 567.5,148 581.0,139 594.5,154 607.9,133 621.4,163 634.9,127 648.3,136 661.8,118 675.3,139 688.7,121 702.2,139 715.7,103 729.1,127 742.6,103 756.1,100 769.5,91 783.0,94 796.5,88 809.9,100 823.4,124 836.9,157 850.3,133 863.8,157 877.3,130" fill="none" stroke="#007c78" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="116" y="383.13" width="38" height="68.87" fill="#007c78"/>
+<text x="135" y="377" fill="#007c78" font-size="12" text-anchor="middle">68.9%</text>
+<rect x="237" y="421.52" width="38" height="30.48" fill="#007c78"/>
+<text x="256" y="416" fill="#007c78" font-size="12" text-anchor="middle">30.5%</text>
+<rect x="358" y="451.38" width="38" height="0.62" fill="#007c78"/>
+<text x="377" y="445" fill="#007c78" font-size="12" text-anchor="middle">0.6%</text>
+<rect x="479" y="451.96" width="38" height="0.04" fill="#007c78"/>
+<text x="498" y="446" fill="#007c78" font-size="12" text-anchor="middle">0.0%</text>
+<path d="M52 452L888 452" stroke="#dce5ee"/>
+</svg>

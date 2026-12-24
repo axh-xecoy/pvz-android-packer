@@ -1,0 +1,9 @@
+device,run,path,tap_to_large_ms,large_to_resume_ms,sf_gap_ms,glx_gap_ms,large_bytes,large_count,rejected,sf_discontinuities
+PLC110,ibase77,baseline,891.0,155.7,924.8,924.7,55471008,2,1,0
+PLC110,gpu77m,framebuffer,1122.8,56.0,1057.0,1068.7,26909968,1,0,0
+PLC110,base77m,baseline,1126.8,167.8,1172.5,1166.7,55505328,2,1,0
+PLC110,gpu77m2,framebuffer,1134.4,67.2,1073.5,1064.7,26944288,1,0,0
+PLC110,gpu78m,image,1070.7,45.9,1007.0,1019.4,26909968,1,0,1
+PLC110,gpu78m3,image,1060.7,53.5,990.8,994.2,26909968,1,0,0
+ANY-AN00,base78s,baseline,1458.4,372.3,1704.2,1719.9,55471008,2,1,0
+ANY-AN00,gpu78s2,image,1458.4,94.4,1420.5,1423.4,26909968,1,0,0
