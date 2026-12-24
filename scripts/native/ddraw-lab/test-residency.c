@@ -72,6 +72,29 @@ static void test_cache(void)
     assert(!can_update(&cache, &f, &p));
 }
 
+static void test_gap(void)
+{
+    memset(&p, 0, sizeof(p));
+    memset(&cache, 0, sizeof(cache));
+    memset(&f, 0, sizeof(f));
+    cache.layers = 1;
+    f.h.textures = 4;
+    /* Two full-width retained strips leave exactly one 2048 x 128 gap. */
+    cache.tiles[1] = f.tiles[1] = (struct tile){1,1,SIDE-2,62,0,3,3};
+    cache.tiles[2] = f.tiles[2] = (struct tile){1,193,SIDE-2,SIDE-194,0,3,3};
+    for (unsigned i=1; i<=4; ++i) p.entries[i].stamp = i;
+    cache.stamp[1] = 1;
+    cache.stamp[2] = 2;
+    for (unsigned i=3; i<=4; ++i) {
+        f.tiles[i] = (struct tile){0,0,1022,126,0,3,3};
+        p.used += p.entries[i].bytes = 1024*128*4;
+    }
+    assert(keep_layout(&cache,&f,&p) && can_update(&cache,&f,&p));
+    assert(f.tiles[3].x==1 && f.tiles[4].x==1025 && f.tiles[3].y==65 && f.tiles[4].y==65);
+    ++f.tiles[4].width;
+    assert(!keep_layout(&cache,&f,&p));
+}
+
 int main(int argc, char **argv)
 {
     f.h.textures = 2;
@@ -79,6 +102,7 @@ int main(int argc, char **argv)
     f.tiles[2].width = f.tiles[2].height = 128;
     assert(place_tiles(&f));
     test_cache();
+    test_gap();
     for (int i = 1; i < argc; ++i) {
         FILE *in = fopen(argv[i], "rb");
         assert(in && load_frame(in, &f));

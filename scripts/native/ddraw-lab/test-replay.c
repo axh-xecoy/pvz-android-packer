@@ -46,6 +46,11 @@ int main(int argc, char **argv)
     assert(!memcmp(bgra, (uint8_t[]){11,10,9,12, 15,14,13,16, 3,2,1,4, 7,6,5,8}, sizeof(pixels)));
     struct tl_state valid = {1,5,6,1,0,0,4,1,0,8,0,0,0,0,0,0,3,3,1,1,0,0,4,2,1,4,2,1};
     assert(return_state(&valid));
+    valid.dst = 2;
+    assert(return_state(&valid));
+    valid.dst = 3;
+    assert(!return_state(&valid));
+    valid.dst = 6;
     valid.depth = 1;
     assert(!return_state(&valid));
     valid.depth = 0;
@@ -76,6 +81,20 @@ int main(int argc, char **argv)
         assert(out.vertices[i].argb == 0xff1265a4u);
     }
     assemble(&f, &out, PAGE);
+    assert(out.draws == 3);
+    /* Keep texture layers and primitive order, encode additive draws only.
+     * A different sampler must still split a dual-source batch. */
+    f.states[0].dst = 6;
+    f.states[1] = f.states[0];
+    f.states[1].dst = 2;
+    f.draws[1].state = 1;
+    assemble(&f, &out, DUAL_SOURCE);
+    assert(out.draws == 1 && out.count == 15);
+    assert(out.vertices[0].layer == f.tiles[1].layer);
+    assert(out.vertices[6].layer == f.tiles[2].layer + MAX_LAYERS);
+    assert(out.vertices[12].layer == f.tiles[1].layer);
+    f.states[1].minify = 2;
+    assemble(&f, &out, DUAL_SOURCE);
     assert(out.draws == 3);
     assert(!load_test(1));
     src.draws[1].count = UINT32_MAX;

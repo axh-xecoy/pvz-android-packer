@@ -49,6 +49,49 @@ static void marker(void)
     scene_draw((unsigned char *)sig,sizeof(sig));
 }
 
+/* Wine already drew the first triangle. Add green over blue, then alpha
+ * blend red. Reordering the runs or reusing one blend factor changes RGB. */
+static void check_blend_runs(void)
+{
+    glClearColor(0,0,1,1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ZERO, GL_ONE);
+    publish(0);
+    struct tl_header h;
+    struct tl_state s[2];
+    struct tl_draw d[3];
+    struct tl_vertex v[9];
+    unsigned char *out = slot->commands;
+    memcpy(&h, out, sizeof(h));
+    memcpy(s, out + sizeof(h), sizeof(*s));
+    memcpy(d, out + sizeof(h) + sizeof(*s), 2*sizeof(*d));
+    memcpy(v, out + sizeof(h) + sizeof(*s) + 2*sizeof(*d), 6*sizeof(*v));
+    h.draws = 3;
+    h.states = 2;
+    h.vertices = 9;
+    s[1] = s[0];
+    s[1].dst = 2;
+    d[2] = d[0];
+    d[1].state = d[1].barrier = 1;
+    d[2].barrier = 2;
+    memcpy(v+6, v, 3*sizeof(*v));
+    memcpy(out, &h, sizeof(h)); out += sizeof(h);
+    memcpy(out, s, sizeof(s)); out += sizeof(s);
+    memcpy(out, d, sizeof(d)); out += sizeof(d);
+    memcpy(out, v, sizeof(v)); out += sizeof(v);
+    slot->length = out-slot->commands;
+    marker();
+    assert(slot->status == RETURNED && batch.draws == (dual_source ? 1 : 3));
+    GLubyte rgb[4];
+    glReadPixels(10,10,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
+    assert(abs(rgb[0]-128)<=1 && abs(rgb[1]-64)<=1 && abs(rgb[2]-127)<=1);
+    assert(abs(rgb[3]-191)<=2);
+    GLint dst, dst_alpha;
+    glGetIntegerv(GL_BLEND_DST_RGB, &dst);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
+    assert(dst == GL_ZERO && dst_alpha == GL_ONE && glGetError() == GL_NO_ERROR);
+}
+
 static void check_frame(int cold)
 {
     glClearColor(0,0,1,1);
@@ -107,6 +150,18 @@ int main(void)
         assert(eglMakeCurrent(d,surface,surface,ctx));
         width = 800; height = 600;
         glViewport(0,0,width,height);
+        /* Reject unsupported destination factors before touching the target. */
+        glClearColor(0,0,1,1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        publish(1);
+        uint32_t invalid_dst = 3;
+        memcpy(slot->commands + sizeof(struct tl_header) + offsetof(struct tl_state, dst),
+                &invalid_dst, sizeof(invalid_dst));
+        marker();
+        assert(slot->status == REJECTED && slot->reset);
+        GLubyte rejected[4];
+        glReadPixels(10,10,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rejected);
+        assert(!rejected[0] && !rejected[1] && rejected[2] == 255);
         publish(0);
         marker();
         assert(slot->status==REJECTED && slot->reset);
@@ -115,6 +170,7 @@ int main(void)
             width = sizes[i][0]; height = sizes[i][1];
             glViewport(0,0,width,height);
             check_frame(i==0);
+            check_blend_runs();
             GLint viewport[4];
             glGetIntegerv(GL_VIEWPORT,viewport);
             assert(!viewport[0] && !viewport[1] && viewport[2]==(GLint)width && viewport[3]==(GLint)height);
@@ -145,6 +201,6 @@ int main(void)
     assert(!slot && !scene_active);
     eglDestroySurface(d,surface);
     eglTerminate(d);
-    puts("OK: dynamic canvases, viewport mismatch, invalid size, cancellation, alpha, GL state, two contexts");
+    puts("OK: dynamic canvases, viewport mismatch, invalid size, cancellation, ordered alpha/additive runs, rejection, GL state, two contexts");
     return 0;
 }

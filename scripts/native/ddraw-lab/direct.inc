@@ -15,8 +15,35 @@ static void direct_miss(void)
     retry_skip = retry_delay;
 }
 
-static void direct_sampler(struct d3d_device *d, const struct tl_state *s)
+/* Let Wine apply the setter as usual. Force the next captured draw to
+ * read the new state, even on a texture cache hit. */
+static BOOL direct_blend_boundary(struct d3d_device *d, D3DRENDERSTATETYPE state, DWORD value)
 {
+#ifdef PVZ_SCENE_H
+    if (state == D3DRENDERSTATE_DESTBLEND && direct_device == d &&
+            direct_owner == GetCurrentThreadId() && lab_check_state(d) &&
+            (value == D3DBLEND_ONE || value == D3DBLEND_INVSRCALPHA))
+    {
+        const unsigned int *r = d->stateblock_state->rs;
+        if (r[WINED3D_RS_ALPHABLENDENABLE] == 1 && r[WINED3D_RS_SRCBLEND] == D3DBLEND_SRCALPHA &&
+                (r[WINED3D_RS_DESTBLEND] == D3DBLEND_ONE || r[WINED3D_RS_DESTBLEND] == D3DBLEND_INVSRCALPHA))
+        {
+            ++packet.barrier;
+            return TRUE;
+        }
+    }
+#endif
+    return FALSE;
+}
+
+/* A rejected scene must replay each run with its own blend factor, then
+ * restore the state in effect at the point of rejection. */
+static void direct_replay_state(struct d3d_device *d, const struct tl_state *s)
+{
+#ifdef PVZ_SCENE_H
+    if (d->stateblock_state->rs[WINED3D_RS_DESTBLEND] != s->dst)
+        wined3d_stateblock_set_render_state(d->state, WINED3D_RS_DESTBLEND, s->dst);
+#endif
     wined3d_stateblock_set_sampler_state(d->state, 0, WINED3D_SAMP_ADDRESS_U, s->addr_u);
     wined3d_stateblock_set_sampler_state(d->state, 0, WINED3D_SAMP_ADDRESS_V, s->addr_v);
     wined3d_stateblock_set_sampler_state(d->state, 0, WINED3D_SAMP_MAG_FILTER, s->mag);
@@ -27,7 +54,8 @@ static void direct_sampler(struct d3d_device *d, const struct tl_state *s)
 static void direct_replay(struct d3d_device *d)
 {
     const unsigned int *a = d->stateblock_state->sampler_states[0];
-    struct tl_state saved = {.addr_u=a[WINED3D_SAMP_ADDRESS_U], .addr_v=a[WINED3D_SAMP_ADDRESS_V],
+    struct tl_state saved = {.dst=d->stateblock_state->rs[WINED3D_RS_DESTBLEND],
+            .addr_u=a[WINED3D_SAMP_ADDRESS_U], .addr_v=a[WINED3D_SAMP_ADDRESS_V],
             .mag=a[WINED3D_SAMP_MAG_FILTER], .minify=a[WINED3D_SAMP_MIN_FILTER], .mip=a[WINED3D_SAMP_MIP_FILTER]};
     struct wined3d_texture *old = d->stateblock_state->textures[0];
     UINT i, base = 0, state = UINT32_MAX;
@@ -41,7 +69,7 @@ static void direct_replay(struct d3d_device *d)
             if (state != r->state)
             {
                 state = r->state;
-                direct_sampler(d, &packet.states[state]);
+                direct_replay_state(d, &packet.states[state]);
             }
             wined3d_stateblock_set_texture(d->state, 0, packet.ids[r->texture-1]);
             if (SUCCEEDED(lab_submit(d, r->primitive, r->fvf, packet.vertices + base,
@@ -54,7 +82,7 @@ static void direct_replay(struct d3d_device *d)
         }
         base += r->count;
     }
-    direct_sampler(d, &saved);
+    direct_replay_state(d, &saved);
     wined3d_stateblock_set_texture(d->state, 0, old);
     if (old) wined3d_texture_decref(old);
 }

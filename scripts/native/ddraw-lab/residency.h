@@ -19,12 +19,55 @@ static unsigned previous_tile(const struct residency *cache, unsigned i, uint32_
     return 0;
 }
 
+/* A tall retained tile can hide a large free rectangle below the skyline.
+ * Try the layer floor and the upper edges of occupied padded rectangles.
+ * Limit the work across the whole scene before requesting a full repack. */
+static int place_in_gap(struct tl_frame *f, struct tile *t, unsigned *budget)
+{
+    unsigned w = t->width+2, h = t->height+2;
+    for (unsigned l = 0; l < f->layers; ++l) {
+        unsigned char rows[SIDE] = {1};
+        for (unsigned i = 1; i <= f->h.textures; ++i) {
+            const struct tile *a = &f->tiles[i];
+            if (!a->x || a->layer != l) continue;
+            unsigned end = a->y+a->height+1;
+            if (end < SIDE) rows[end] = 1;
+        }
+        for (unsigned y = 0; y+h <= SIDE; ++y) {
+            if (!rows[y]) continue;
+            if (!*budget) return 0;
+            --*budget;
+            int delta[SIDE+1] = {0};
+            for (unsigned i = 1; i <= f->h.textures; ++i) {
+                const struct tile *a = &f->tiles[i];
+                if (!a->x || a->layer != l || a->y-1 >= y+h || a->y+a->height+1 <= y) continue;
+                ++delta[a->x-1];
+                --delta[a->x+a->width+1];
+            }
+            int occupied = 0;
+            unsigned gap = 0;
+            for (unsigned x = 0; x < SIDE; ++x) {
+                occupied += delta[x];
+                gap = occupied ? 0 : gap+1;
+                if (gap == w) {
+                    t->x = x+2-w;
+                    t->y = y+1;
+                    t->layer = l;
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 /* Keep the current array allocation. Find space above retained rectangles
- * for additions. When no such placement exists, request a full repack.
+ * first, then check gaps before requesting a full repack.
  * Coordinates are for inner pixels, with one texel of padding on all sides. */
 static int keep_layout(const struct residency *cache, struct tl_frame *f,
         const struct live_slot *p)
 {
+    f->repack = 0;
     if (p->reset || !cache->layers) return 1;
     if (cache->layers > MAX_LAYERS || f->h.textures > MAX_TEXTURES) return 0;
     unsigned missing[MAX_TEXTURES], n = 0;
@@ -76,6 +119,7 @@ static int keep_layout(const struct residency *cache, struct tl_frame *f,
             if (*h < t->y+t->height+1) *h = t->y+t->height+1;
         }
     }
+    unsigned budget = 64;
     for (unsigned k = 0; k < n; ++k) {
         struct tile *t = &f->tiles[missing[k]];
         unsigned best = SIDE, w = t->width+2, h = t->height+2;
@@ -95,8 +139,20 @@ static int keep_layout(const struct residency *cache, struct tl_frame *f,
                 }
             }
         }
-        if (best == SIDE) return 0;
-        for (unsigned x = t->x-1; x <= t->x+t->width; ++x) heights[t->layer][x] = best+h;
+        if (best == SIDE && !place_in_gap(f, t, &budget)) {
+#ifdef PVZ_SCENE
+            /* Only a placement failure can trigger a move. All retained
+             * IDs, dimensions and samplers have already matched. */
+            if (!place_tiles(f) || f->layers > MAX_LAYERS-cache->layers) return 0;
+            f->repack = 1;
+            return 1;
+#else
+            return 0;
+#endif
+        }
+        unsigned top = t->y-1+h;
+        for (unsigned x = t->x-1; x <= t->x+t->width; ++x)
+            if (heights[t->layer][x] < top) heights[t->layer][x] = top;
     }
     return 1;
 }
@@ -118,8 +174,14 @@ static int can_update(const struct residency *cache, const struct tl_frame *f,
             bytes += e->bytes;
         } else {
             unsigned prev = previous_tile(cache, i, e->stamp);
-            if (p->reset || cache->layers != f->layers || !prev ||
-                    memcmp(t, &cache->tiles[prev], sizeof(*t))) return 0;
+            if (p->reset || !prev) return 0;
+            const struct tile *old = &cache->tiles[prev];
+            if (f->repack) {
+                if (t->width != old->width || t->height != old->height ||
+                        t->u != old->u || t->v != old->v || old->layer >= cache->layers ||
+                        !old->x || !old->y || old->x > SIDE-1-old->width ||
+                        old->y > SIDE-1-old->height) return 0;
+            } else if (cache->layers != f->layers || memcmp(t, old, sizeof(*t))) return 0;
         }
     }
     return p->used == bytes;

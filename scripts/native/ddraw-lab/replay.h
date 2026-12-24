@@ -8,7 +8,7 @@
 #include <math.h>
 
 enum { SIDE = 2048, MAX_LAYERS = 8 };
-enum { SINGLE, PAGE, ARRAY };
+enum { SINGLE, PAGE, ARRAY, DUAL_SOURCE };
 struct tile { uint32_t x, y, width, height, layer, u, v; };
 struct tl_frame {
     struct tl_header h;
@@ -16,7 +16,7 @@ struct tl_frame {
     struct tl_draw draws[MAX_DRAWS];
     struct tl_vertex vertices[MAX_VERTICES];
     struct tile tiles[MAX_TEXTURES + 1];
-    uint32_t layers;
+    uint32_t layers, repack;
 };
 struct gpu_vertex { float x, y, z, rhw, u, v, layer; uint32_t argb; };
 struct run { uint32_t start, count, state, texture; };
@@ -139,11 +139,21 @@ static void assemble(const struct tl_frame *f, struct batch *out, int variant)
         const struct tl_draw *d = &f->draws[i];
         const struct tile *t = &f->tiles[d->texture];
         int repeat = t->u == 1;
-        if (!i || variant == SINGLE || d->state != d[-1].state || d->barrier != d[-1].barrier ||
+        /* In the validated scene subset the only varying GPU state besides
+         * sampling is the destination blend factor. Dual-source blending
+         * carries it per triangle, without reordering translucent sprites. */
+        const struct tl_state *s = &f->states[d->state];
+        const struct tl_state *prev = i ? &f->states[d[-1].state] : s;
+        int split = variant == DUAL_SOURCE ?
+                s->minify != prev->minify || s->mag != prev->mag || s->addr_u != prev->addr_u :
+                i && (d->state != d[-1].state || d->barrier != d[-1].barrier);
+        if (!i || variant == SINGLE || split ||
                 (repeat && d->texture != d[-1].texture) ||
                 (variant == PAGE && t->layer != f->tiles[d[-1].texture].layer)) {
             out->runs[out->draws++] = (struct run){out->count, 0, d->state, d->texture};
         }
+        float layer = d->texture ? (float)t->layer : -1.f;
+        if (variant == DUAL_SOURCE && s->dst == 2) layer += MAX_LAYERS;
         uint32_t n = d->primitive == 4 ? d->count : (d->count - 2) * 3;
         for (uint32_t j = 0; j < n; ++j) {
             uint32_t tri = j/3, corner = j%3, k = j;
@@ -152,7 +162,7 @@ static void assemble(const struct tl_frame *f, struct batch *out, int variant)
             const struct tl_vertex *v = &f->vertices[base+k];
             out->vertices[out->count++] = (struct gpu_vertex){
                 v->x, v->y, v->z, v->rhw, repeat ? v->u : (t->x + v->u*t->width)/SIDE,
-                repeat ? v->v : (t->y + v->v*t->height)/SIDE, d->texture ? (float)t->layer : -1.f, v->diffuse
+                repeat ? v->v : (t->y + v->v*t->height)/SIDE, layer, v->diffuse
             };
         }
         out->runs[out->draws-1].count += n;

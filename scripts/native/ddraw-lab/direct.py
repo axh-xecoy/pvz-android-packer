@@ -60,7 +60,9 @@ def add_direct(root, edits, replace):
             "    if (stage || queued != device || lab.batch == 1) {")
     replace("device.c", "    if (queued && (queued != device ||",
             "    if ((queued || (direct_device && packet.head.draws)) && ((queued ? queued : direct_device) != device ||")
-    replace("device.c", "        ++lab.state_break;", "        direct_boundary(4);\n        ++lab.state_break;")
+    replace("device.c", "        ++lab.state_break;", """        if (queued || !direct_blend_boundary(device, state, value))
+            direct_boundary(4);
+        ++lab.state_break;""")
     anchor = "    wined3d_mutex_lock();\n    if ((queued || (direct_device && packet.head.draws))"
     replace("device.c", anchor, """    if (direct_unchanged(device, state, value)) return D3D_OK;
 """ + anchor)

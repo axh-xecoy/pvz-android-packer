@@ -3,6 +3,11 @@ enum { W = 1080, H = 600 };
 static struct batch batch;
 static GLint alpha_test, repeat_tile, half_canvas;
 
+static int dual_source;
+#ifndef GL_ONE_MINUS_SRC1_ALPHA_EXT
+#define GL_ONE_MINUS_SRC1_ALPHA_EXT 0x88FB
+#endif
+
 static GLuint shader(GLenum type, const char *source)
 {
     GLuint s = glCreateShader(type);
@@ -14,34 +19,67 @@ static GLuint shader(GLenum type, const char *source)
         char msg[1024];
         glGetShaderInfoLog(s, sizeof(msg), NULL, msg);
         fprintf(stderr, "%s\n", msg);
-        CHECK(ok);
+        glDeleteShader(s);
+        return 0;
     }
     return s;
 }
 
-static void pipeline(void)
+static GLuint sprite_program(int dual)
 {
-    GLuint p = glCreateProgram();
     GLuint vs = shader(GL_VERTEX_SHADER,
         "#version 300 es\nlayout(location=0) in vec4 pos; layout(location=1) in vec3 uv;"
         "layout(location=2) in vec4 argb; out vec3 st; out vec4 tint;"
         "uniform float ySign; uniform vec2 halfCanvas;"
         "void main(){ vec2 xy=(pos.xy+0.5)/halfCanvas-1.;"
         "gl_Position=vec4(xy.x,ySign*xy.y,2.*pos.z-1.,1.)/pos.w; st=uv; tint=argb.bgra; }");
-    glAttachShader(p, vs);
-    glDeleteShader(vs);
-    GLuint fs = shader(GL_FRAGMENT_SHADER,
-        "#version 300 es\nprecision highp float; in vec3 st; in vec4 tint;"
-        "uniform highp sampler2DArray pages; uniform float ref; out vec4 frag;"
+    if (!vs) return 0;
+    static const char fragment[] =
+        "precision highp float; in vec3 st; in vec4 tint;"
+        "uniform highp sampler2DArray pages; uniform float ref;\n"
+        "#ifdef DUAL\n"
+        "layout(location=0,index=0) out vec4 frag; layout(location=0,index=1) out vec4 factor;\n"
+        "#else\n out vec4 frag;\n#endif\n"
         "uniform vec4 tile; void main(){ vec2 uv=st.xy;"
         "if(tile.z>0.) uv=tile.xy+fract(uv)*tile.zw;"
-        "frag=st.z<0. ? tint : texture(pages,vec3(uv,st.z))*tint; if(frag.a<=ref)discard; }");
+        "float layer=st.z;\n#ifdef DUAL\n"
+        "bool add=layer>LAYERS-0.5; if(add) layer-=LAYERS;\n#endif\n"
+        "frag=layer<0. ? tint : texture(pages,vec3(uv,layer))*tint; if(frag.a<=ref)discard;\n"
+        "#ifdef DUAL\n factor=vec4(add ? 0.0 : frag.a);\n#endif\n}";
+    char source[sizeof(fragment)+160];
+    snprintf(source, sizeof(source), "#version 300 es\n%s#define LAYERS %d.0\n%s",
+            dual ? "#extension GL_EXT_blend_func_extended : require\n#define DUAL\n" : "", MAX_LAYERS, fragment);
+    GLuint fs = shader(GL_FRAGMENT_SHADER, source);
+    if (!fs) { glDeleteShader(vs); return 0; }
+    GLuint p = glCreateProgram();
+    glAttachShader(p, vs);
+    glDeleteShader(vs);
     glAttachShader(p, fs);
     glDeleteShader(fs);
     glLinkProgram(p);
     GLint ok;
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    CHECK(ok);
+    if (!ok) { glDeleteProgram(p); return 0; }
+    return p;
+}
+
+static void pipeline(void)
+{
+    GLuint p = 0;
+#ifdef PVZ_SCENE
+    GLint n = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    for (GLint i = 0; i < n; ++i) {
+        const char *name = (const char *)glGetStringi(GL_EXTENSIONS, i);
+        if (name && !strcmp(name, "GL_EXT_blend_func_extended")) {
+            p = sprite_program(1);
+            break;
+        }
+    }
+#endif
+    dual_source = !!p;
+    if (!p) p = sprite_program(0);
+    CHECK(p);
     glUseProgram(p);
     glUniform1i(glGetUniformLocation(p, "pages"), 0);
     glUniform1f(glGetUniformLocation(p, "ySign"), -1.f);
@@ -81,7 +119,7 @@ static void apply(const struct tl_state *s)
     if (s->blend) {
         CHECK(s->op == 1 && s->src && s->src <= 11 && s->dst && s->dst <= 10);
         glEnable(GL_BLEND);
-        glBlendFunc(blend[s->src], blend[s->dst]);
+        glBlendFunc(blend[s->src], dual_source ? GL_ONE_MINUS_SRC1_ALPHA_EXT : blend[s->dst]);
     } else glDisable(GL_BLEND);
     if (s->depth) {
         CHECK(s->depth == 1 && s->zfunc >= 1 && s->zfunc <= 8);
@@ -96,6 +134,9 @@ static void apply(const struct tl_state *s)
 
 static void draw(int variant)
 {
+#ifdef PVZ_SCENE
+    if (dual_source) variant = DUAL_SOURCE;
+#endif
 #if !defined(TL_HOST) && !defined(TL_EMBEDDED)
     if (variant == BRIDGE) receive_packet();
     assemble(variant == BRIDGE ? &received : &frame, &batch, variant);
@@ -126,9 +167,25 @@ static void draw(int variant)
         const struct run *r = &batch.runs[i];
         if (!r->count) continue;
         if (r->state != state) {
+#ifdef PVZ_SCENE
+            /* All other blend, depth and alpha-test settings are constant
+             * after return_state(). Do not rebind them for every effect. */
+            if (state != UINT32_MAX) {
+                const struct tl_state *a = &frame.states[state], *b = &frame.states[r->state];
+                if (a->mag != b->mag)
+                    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, b->mag == 2 ? GL_LINEAR : GL_NEAREST);
+                if (a->minify != b->minify)
+                    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, b->minify == 2 ? GL_LINEAR : GL_NEAREST);
+                if (!dual_source && a->dst != b->dst)
+                    glBlendFunc(GL_SRC_ALPHA, b->dst == 2 ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+                if (a->addr_u == 1 && b->addr_u != 1) glUniform4f(repeat_tile, 0, 0, 0, 0);
+            } else
+#endif
+            {
+                apply(&frame.states[r->state]);
+                glUniform4f(repeat_tile, 0, 0, 0, 0);
+            }
             state = r->state;
-            apply(&frame.states[state]);
-            glUniform4f(repeat_tile, 0, 0, 0, 0);
         }
         const struct tile *t = &frame.tiles[r->texture];
         if (t->u == 1)

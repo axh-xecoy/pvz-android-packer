@@ -2,11 +2,11 @@
 #define TL_RETURN_H
 #include "packet.h"
 
-/* Only the fixed-function subset actually checked in the fog captures.
+/* Validated sprite blends: SRCALPHA with INVSRCALPHA or ONE.
  * A rejected scene is replayed on Wine before any following operation. */
 static int return_state(const struct tl_state *s)
 {
-    return s->blend == 1 && s->src == 5 && s->dst == 6 && s->op == 1 &&
+    return s->blend == 1 && s->src == 5 && (s->dst == 6 || s->dst == 2) && s->op == 1 &&
             !s->depth && !s->write_z && s->cull == 1 && !s->alpha_test &&
             !s->specular && !s->fog && !s->key && !s->clip && !s->extra &&
             (s->addr_u == 1 || s->addr_u == 3) && s->addr_v == s->addr_u &&
