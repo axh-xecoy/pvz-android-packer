@@ -2,7 +2,8 @@
   "name": "植物大战僵尸杂交版",
   "shortName": "经典杂交版",
   "id": "com.xecoy.pvzhe",
-  "version": "3.20.1",
-  "versionCode": 6040028,
-  "exe": "PlantsVsZombies.exe"
+  "version": "3.21.0",
+  "versionCode": 6042004,
+  "exe": "PlantsVsZombies.exe",
+  "exec": "pvzHE-Launcher.exe"
 }
