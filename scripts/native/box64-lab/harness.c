@@ -2,7 +2,9 @@
 typedef unsigned int u32;
 typedef unsigned long u64;
 struct stamp { long sec, ns; };
-#ifdef INDEXED_SCAN
+#ifdef SCENE_BENCH
+static u32 values[1024*85 + 256*130/4] __attribute__((aligned(64)));
+#elif defined(INDEXED_SCAN)
 /* Reserve space before the array for the base-relative counter. */
 #ifdef ROTATING_SCAN
 /* Each next counter is in the unused end of the preceding 4 KiB slot. */
@@ -69,7 +71,34 @@ static void measure(u32 mode, u32 round, u32 count, u32 expected) {
 }
 
 void run(void) {
-#ifdef CALL_BENCH
+#ifdef SCENE_BENCH
+    const u32 counts[] = {32, 2048, 128, 128, 128};
+    u32 seed = 137;
+    for (u32 i=0; i<1024*85; ++i) {
+        seed = 1664525 * seed + 1013904223;
+        values[i] = (seed & 0xffffffu) | ((seed >> 31) * 0xff000000u);
+    }
+    unsigned char *strings = (unsigned char *)values + 1024*85*4;
+    for (u32 i=0; i<256; ++i) {
+        unsigned char *a=strings+130*i, *b=a+65;
+        for (u32 j=0; j<64; ++j) {
+            u32 v=values[i*64+j];
+            a[j]='A'+((v >> 8) & 15);
+            b[j]=a[j]+((v >> 12) & 32);
+        }
+        a[64]=b[64]=0;
+        if (i & 1) b[i%64]='_';
+    }
+    u32 expected[5];
+    for (u32 i=0; i<5; ++i) expected[i] = bench(values, 1, i);
+    for (u32 r=0; r<7; ++r) {
+        for (u32 j=0; j<5; ++j) {
+            u32 m = (r&1) ? 4-j : j;
+            measure(m, r, counts[m], expected[m]);
+        }
+    }
+    die(0);
+#elif defined(CALL_BENCH)
     for (u32 r=0; r<10; ++r)
         for (u32 m=0; m<5; ++m)
             measure(r&1 ? 4-m : m, r, 16384, 64);

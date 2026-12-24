@@ -1,0 +1,129 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -28,6 +28,56 @@
+ int isSimpleWrapper(wrapper_t fun);
+ int isRetX87Wrapper(wrapper_t fun);
+ 
++#if STEP >= 2
++// Keep flag discovery on the original path. Only specialize register operands
++// in i386 mode once liveness is known. No memory access is combined or moved.
++static int byte_self_zero(dynarec_arm_t* dyn, int ninst, rex_t rex, uint8_t nextop)
++{
++    if (!rex.is32bits || rex.rex || !MODREG || (nextop & 7) != ((nextop >> 3) & 7)
++            || dyn->insts[ninst].x64.gen_flags != X_ZF) return 0;
++    // OR r8,r8 leaves the register unchanged. TEST also has no writeback.
++    // A 32-bit logical mask rotated by 24 selects bits 8..15 (AH..BH).
++    uint8_t wback, wb2;
++    CALCEB();
++    SET_DFNONE();
++    TSTw_mask(wback, wb2 ? 24 : 0, 7);
++    IFNATIVE(NF_EQ) {} else {
++        CSETw(x4, cEQ);
++        BFIw(xFlags, x4, F_ZF, 1);
++    }
++    return 1;
++}
++
++// Both operands are zero extended. Equality and unsigned borrow agree at
++// 8 and 32 bits. Signed, parity, auxiliary and deferred flags fall back.
++static int byte_unsigned_cmp(dynarec_arm_t* dyn, int ninst, int immediate)
++{
++    const unsigned flags = dyn->insts[ninst].x64.gen_flags;
++    if (!flags || (flags & ~(X_CF | X_ZF))) return 0;
++    SET_DFNONE();
++    if (immediate >= 0) {
++        CMPSw_U12(x1, immediate);
++    } else {
++        CMPSw_REG(x1, x2);
++    }
++    IFX(X_ZF) {
++        IFNATIVE(NF_EQ) {} else {
++            CSETw(x4, cEQ);
++            BFIw(xFlags, x4, F_ZF, 1);
++        }
++    }
++    IFX(X_CF) {
++        IFNATIVE(NF_CF) {
++            GEN_INVERTED_CARRY();
++        } else {
++            CSETw(x4, cCC);
++            BFIw(xFlags, x4, F_CF, 1);
++        }
++    }
++    return 1;
++}
++#endif
++
+ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst, rex_t rex, int* ok, int* need_epilog)
+ {
+     uint8_t nextop, opcode;
+@@ -146,6 +196,9 @@
+             INST_NAME("OR Eb, Gb");
+             SETFLAGS(X_ALL, SF_SET_PENDING);
+             nextop = F8;
++#if STEP >= 2
++            if (byte_self_zero(dyn, ninst, rex, nextop)) break;
++#endif
+             UFLAG_IF {
+                 GETEB(x1, 0);
+                 GETGB(x2);
+@@ -177,6 +230,9 @@
+             INST_NAME("OR Gb, Eb");
+             SETFLAGS(X_ALL, SF_SET_PENDING);
+             nextop = F8;
++#if STEP >= 2
++            if (byte_self_zero(dyn, ninst, rex, nextop)) break;
++#endif
+             UFLAG_IF {
+                 GETEB(x2, 0);
+                 GETGB(x1);
+@@ -712,6 +768,9 @@
+             nextop = F8;
+             GETEB(x1, 0);
+             GETGB(x2);
++#if STEP >= 2
++            if (rex.is32bits && !rex.rex && MODREG && byte_unsigned_cmp(dyn, ninst, -1)) break;
++#endif
+             emit_cmp8(dyn, ninst, x1, x2, x3, x4, x5);
+             break;
+         case 0x39:
+@@ -728,6 +787,9 @@
+             nextop = F8;
+             GETEB(x2, 0);
+             GETGB(x1);
++#if STEP >= 2
++            if (rex.is32bits && !rex.rex && MODREG && byte_unsigned_cmp(dyn, ninst, -1)) break;
++#endif
+             emit_cmp8(dyn, ninst, x1, x2, x3, x4, x5);
+             break;
+         case 0x3B:
+@@ -743,6 +805,9 @@
+             SETFLAGS(X_ALL, SF_SET_PENDING);
+             u8 = F8;
+             UXTBw(x1, xRAX);
++#if STEP >= 2
++            if (rex.is32bits && !rex.rex && u8 && byte_unsigned_cmp(dyn, ninst, u8)) break;
++#endif
+             if(u8) {
+                 MOV32w(x2, u8);
+                 emit_cmp8(dyn, ninst, x1, x2, x3, x4, x5);
+@@ -1373,6 +1438,9 @@
+                     SETFLAGS(X_ALL, SF_SET_PENDING);
+                     GETEB(x1, 1);
+                     u8 = F8;
++#if STEP >= 2
++                    if (rex.is32bits && !rex.rex && MODREG && u8 && byte_unsigned_cmp(dyn, ninst, u8)) break;
++#endif
+                     if(u8) {
+                         MOV32w(x2, u8);
+                         emit_cmp8(dyn, ninst, x1, x2, x3, x4, x5);
+@@ -1701,6 +1769,9 @@
+             INST_NAME("TEST Eb, Gb");
+             SETFLAGS(X_ALL, SF_SET_PENDING);
+             nextop=F8;
++#if STEP >= 2
++            if (byte_self_zero(dyn, ninst, rex, nextop)) break;
++#endif
+             GETEB(x1, 0);
+             GETGB(x2);
+             emit_test8(dyn, ninst, x1, x2, x3, x4, x5);
