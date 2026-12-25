@@ -4,6 +4,8 @@ import android.content.Context;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.winlator.contentdialog.AudioDriverConfigDialog;
 import com.winlator.core.KeyValueSet;
@@ -35,12 +37,18 @@ public class ALSAClient {
     private byte frameBytes;
     private int previousUnderrunCount = 0;
     private int bufferCapacity;
+    private int trackBufferFrames;
+    private int primeFrames;
+    private int queuedFrames;
+    private boolean priming;
+    private int primeGeneration;
     private ByteBuffer sharedBuffer;
     private ByteBuffer auxBuffer;
     protected final Options options;
     private static short framesPerBuffer = 256;
 
     public static class Options {
+        public boolean primePlayback;
         public short latencyMillis = AudioDriverConfigDialog.DEFAULT_LATENCY_MILLIS;
         public byte performanceMode = AudioTrack.PERFORMANCE_MODE_LOW_LATENCY;
         public float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
@@ -72,6 +80,7 @@ public class ALSAClient {
 
     public synchronized void release() {
         resumeOnWrite = false;
+        priming = false;
         if (sharedBuffer != null) {
             SysVSharedMemory.unmapSHMSegment(sharedBuffer, sharedBuffer.capacity());
             sharedBuffer = null;
@@ -118,13 +127,19 @@ public class ALSAClient {
             .setChannelMask(getChannelConfig(channels))
             .build();
 
+        // The ALSA buffer also sizes the shared memory. Give Android room for
+        // another transfer without changing Wine's period or its write pointer.
+        int requestedFrames = options.primePlayback ? 2 * bufferSize : bufferSize;
         audioTrack = new AudioTrack.Builder()
             .setPerformanceMode(options.performanceMode)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(getBufferSizeInBytes())
+            .setBufferSizeInBytes(requestedFrames * frameBytes)
             .build();
 
         bufferCapacity = audioTrack.getBufferCapacityInFrames();
+        trackBufferFrames = audioTrack.getBufferSizeInFrames();
+        primeFrames = options.primePlayback
+                ? Math.min(trackBufferFrames, bufferSize + framesPerBuffer) : 0;
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         start();
     }
@@ -134,17 +149,50 @@ public class ALSAClient {
         if (suspended) {
             resumeOnWrite = true;
         }
-        else if (audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+        else if (!priming && audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
             if (resumeOnWrite) audioTrack.flush();
+            boolean empty = resumeOnWrite || audioTrack.getPlayState() == AudioTrack.PLAYSTATE_STOPPED;
             resumeOnWrite = false;
-            audioTrack.play();
+            if (empty && primeFrames > 0) {
+                priming = true;
+                queuedFrames = 0;
+                primeGeneration++;
+            }
+            else audioTrack.play();
         }
+    }
+
+    // Called under the lifecycle lock. A stopped track cannot consume a
+    // blocking write. On a short write, start it and let the normal loop
+    // submit the remaining bytes at the current ByteBuffer position.
+    private void prime(ByteBuffer data) {
+        int written = audioTrack.write(data, data.remaining(), AudioTrack.WRITE_NON_BLOCKING);
+        boolean first = queuedFrames == 0;
+        if (written > 0) queuedFrames += written / frameBytes;
+        if (data.hasRemaining() || queuedFrames >= primeFrames) {
+            finishPriming();
+        }
+        else if (first && queuedFrames > 0) {
+            // A short, isolated sound may never supply another transfer.
+            int generation = primeGeneration;
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                synchronized (ALSAClient.this) {
+                    if (priming && primeGeneration == generation) finishPriming();
+                }
+            }, (primeFrames * 1000L + sampleRate - 1) / sampleRate);
+        }
+    }
+
+    private void finishPriming() {
+        priming = false;
+        audioTrack.play();
     }
 
     synchronized void setSuspended(boolean value) {
         if (suspended == value) return;
         suspended = value;
-        if (value && audioTrack != null && audioTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+        if (value && audioTrack != null && (priming || audioTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING)) {
+            priming = false;
             resumeOnWrite = true;
             audioTrack.pause();
             audioTrack.flush();
@@ -153,6 +201,7 @@ public class ALSAClient {
 
     public synchronized void stop() {
         resumeOnWrite = false;
+        priming = false;
         if (audioTrack != null) {
             audioTrack.stop();
             audioTrack.flush();
@@ -161,10 +210,15 @@ public class ALSAClient {
 
     public synchronized void pause() {
         resumeOnWrite = false;
+        priming = false;
         if (audioTrack != null) audioTrack.pause();
     }
 
     public synchronized void drain() {
+        if (priming && queuedFrames > 0) {
+            finishPriming();
+            return;
+        }
         if (audioTrack != null) audioTrack.flush();
     }
 
@@ -188,6 +242,7 @@ public class ALSAClient {
                     return;
                 }
                 if (resumeOnWrite) start();
+                if (priming && data.hasRemaining()) prime(data);
             }
             while (data.hasRemaining()) {
                 try {
@@ -216,12 +271,12 @@ public class ALSAClient {
 
     private void increaseBufferSizeIfUnderrunOccurs() {
         // Once full, querying the native track after every PCM write cannot help.
-        if (bufferSize >= bufferCapacity) return;
+        if (trackBufferFrames >= bufferCapacity) return;
         int underrunCount = audioTrack.getUnderrunCount();
         if (underrunCount > previousUnderrunCount) {
             previousUnderrunCount = underrunCount;
-            int actual = audioTrack.setBufferSizeInFrames(Math.min(bufferSize + framesPerBuffer, bufferCapacity));
-            if (actual > 0) bufferSize = actual;
+            int actual = audioTrack.setBufferSizeInFrames(Math.min(trackBufferFrames + framesPerBuffer, bufferCapacity));
+            if (actual > 0) trackBufferFrames = actual;
         }
     }
 
