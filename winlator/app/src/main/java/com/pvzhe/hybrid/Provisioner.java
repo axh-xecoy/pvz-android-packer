@@ -52,13 +52,20 @@ public class Provisioner {
 
     public static synchronized Result ensure(Context context, GameProfile profile, Progress progress) throws Exception {
         Result result = new Result();
+        PackagedPayload payload = profile.packagedPayload;
+        if (payload != null) {
+            // The launcher can exit seconds before Wine finishes saving the prefix.
+            // Wait on the boot worker, before touching the prefix or clearing /tmp.
+            File tmp = RootFS.find(context).getTmpDir();
+            long waited = WineServerWait.awaitExit(tmp, android.os.Process.myUid(), 12_000);
+            if (waited > 0) Log.d("PVZHE", "Previous Wine server released after " + waited + "ms");
+        }
 
         // 桌面尺寸 = 设备真实分辨率（见 DeviceInfo.screenSize），
         // 不依赖"先跑一次再学"，保证首次启动就是完整画面。
         ExperimentalRuntime.prepare(context);
         ensureRootFS(context, progress);
         if (!com.winlator.BuildConfig.EXPERIMENTAL_RUNTIME) patchBox64Interp(context, progress);
-        PackagedPayload payload = profile.packagedPayload;
         if (payload != null) {
             try {
                 WineAudioClock.install(RootFS.find(context).getRootDir());
