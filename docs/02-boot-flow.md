@@ -21,11 +21,11 @@ ShellExecuteW(nullptr, L"open", L"https://example.com/releases?v=1#latest",
               nullptr, nullptr, SW_SHOWNORMAL);
 ```
 
-Wine 将请求交给 `winhandler.exe /url`。打包版通过 Android 的 `ACTION_VIEW` 打开网址，优先使用默认浏览器。未选定浏览器时由系统处理。返回方式取决于浏览器，也可以从最近任务切回游戏。
+打包版将 Wine 容器中默认的 HTTP 和 HTTPS 打开命令指向 `winhandler.exe /url`，避免内置 `winebrowser.exe` 转发部分短链接时丢失请求。已有容器会在升级后首次启动时更新默认关联，保留自行指定的处理程序。Android 通过 `ACTION_VIEW` 打开网址，优先使用默认浏览器。未选定浏览器时由系统处理。返回方式取决于浏览器，也可以从最近任务切回游戏。
 
 - 仅转发 HTTP 和 HTTPS 网页。不会将本地文件、自定义协议或 Android Intent 链接交给外部应用。
 - 游戏自己发出的网络请求、内嵌网页和直接启动指定浏览器 EXE 的操作不经过这条通道。打包器不检测版本，也不代替游戏下载安装更新。
-- 手动验证时，可用 `scripts/pack-smoke/make-demo.py` 的 `--browser` 选项生成 32 位测试程序。将生成的 `D/离线 演示/启动测试.exe` 复制为独立测试项目的 `game/Probe.exe`，将 `exe` 设为 `Probe.exe`。点击确定后检查手机浏览器收到的地址和切回后的窗口。测试域名 `example.invalid` 无需能访问。
+- 手动验证时，可用 `scripts/pack-smoke/make-demo.py` 的 `--browser` 选项生成 32 位测试程序。将生成的 `D/离线 演示/启动测试.exe` 复制为独立测试项目的 `game/Probe.exe`，将 `exe` 设为 `Probe.exe`。分别启动两次，选「是」测试 22 字节短链接，选「否」测试带查询参数和片段的长链接。检查手机浏览器收到的地址和切回后的窗口，测试域名无需能访问。
 
 ## 早期设计参考
 

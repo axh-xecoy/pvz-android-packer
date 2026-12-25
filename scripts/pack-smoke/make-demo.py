@@ -18,10 +18,13 @@ SOURCE = r'''
 
 void WINAPI smoke_entry(void) {
 #ifdef TEST_BROWSER
-    if (MessageBoxW(NULL, L"Open example.invalid in the Android browser?", L"Browser test", MB_OKCANCEL) != IDOK)
-        ExitProcess(0);
-    HINSTANCE result = ShellExecuteW(NULL, L"open", L"https://example.invalid/check?v=1&src=win%2032#test",
-                                    NULL, NULL, SW_SHOWNORMAL);
+    int test = MessageBoxW(NULL, L"Yes: short URL (22 bytes)\nNo: URL with query and fragment",
+                           L"Browser test", MB_YESNOCANCEL);
+    if (test != IDYES && test != IDNO) ExitProcess(0);
+    HINSTANCE result = test == IDYES
+        ? ShellExecuteA(NULL, "open", "https://x.invalid/abcd", NULL, NULL, SW_HIDE)
+        : ShellExecuteW(NULL, L"open", L"https://example.invalid/check?v=1&src=win%2032#test",
+                        NULL, NULL, SW_SHOWNORMAL);
     BOOL success = (INT_PTR)result > 32;
     MessageBoxW(NULL, success ? L"Back in the game" : L"ShellExecute failed", L"Browser test", MB_OK);
     ExitProcess(success ? 0 : 1);
@@ -87,7 +90,7 @@ def main():
         libs = []
         for dll, symbols in (("kernel32", ["GetCurrentDirectoryW@8", "GetFileAttributesW@4", "ExitProcess@4",
                                            "CreateFileW@28", "WriteFile@20", "CloseHandle@4"]),
-                             ("user32", ["MessageBoxW@16"]), ("shell32", ["ShellExecuteW@24"])):
+                             ("user32", ["MessageBoxW@16"]), ("shell32", ["ShellExecuteA@24", "ShellExecuteW@24"])):
             if dll == "shell32" and not a.browser:
                 continue
             definition, lib = d / (dll + ".def"), d / (dll + ".lib")

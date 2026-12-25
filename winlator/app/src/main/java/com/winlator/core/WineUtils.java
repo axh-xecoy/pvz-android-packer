@@ -1,4 +1,5 @@
 package com.winlator.core;
+// Modified by pvz-android-packer on 2026-12-25 for packaged HTTP(S) associations.
 
 import android.content.Context;
 
@@ -114,6 +115,22 @@ public abstract class WineUtils {
                 registryEditor.setStringValue("Software\\Wine\\WineBrowser", "Browsers", "C:\\windows\\winhandler.exe /url");
             }
             else registryEditor.setStringValue("Software\\Wine\\WineBrowser", "Browsers", "C:\\windows\\system32\\iexplore.exe");
+        }
+    }
+
+    /** Bypass the bundled winebrowser relay for short links. Keep custom protocol handlers intact. */
+    public static void configurePackagedWebLinks(Container container, boolean enabled) {
+        File systemReg = new File(container.getRootDir(), ".wine/system.reg");
+        String wine = "\"C:\\windows\\system32\\winebrowser.exe\" \"%1\"";
+        String android = "\"C:\\windows\\winhandler.exe\" /url \"%1\"";
+        try (WineRegistryEditor editor = new WineRegistryEditor(systemReg)) {
+            for (String scheme : new String[]{"http", "https"}) {
+                String key = "Software\\Classes\\" + scheme + "\\shell\\open\\command";
+                String current = editor.getStringValue(key, null);
+                if ((enabled ? wine : android).equalsIgnoreCase(current)) {
+                    editor.setStringValue(key, null, enabled ? android : wine);
+                }
+            }
         }
     }
 

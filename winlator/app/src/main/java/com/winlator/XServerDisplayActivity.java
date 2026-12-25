@@ -668,9 +668,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         boolean openAndroidBrowserFromWine = preferences.getBoolean("open_android_browser_from_wine", true);
-        String openAndroidBrowserFromWineStr = openAndroidBrowserFromWine ? "t" : "f";
+        // Old packaged prefixes only set WineBrowser/Browsers. Upgrade them once.
+        String openAndroidBrowserFromWineStr = openAndroidBrowserFromWine ? (packagedSession ? "web-v2" : "t") : "f";
         if (!openAndroidBrowserFromWineStr.equals(container.getExtra("openAndroidBrowserFromWine")) || wineprefixWasUpdated) {
             WineUtils.changeBrowsersRegistryKey(container, openAndroidBrowserFromWine);
+            if (packagedSession) WineUtils.configurePackagedWebLinks(container, openAndroidBrowserFromWine);
             container.putExtra("openAndroidBrowserFromWine", openAndroidBrowserFromWineStr);
             containerDataChanged = true;
         }
