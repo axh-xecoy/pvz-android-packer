@@ -26,6 +26,36 @@ enum PayloadUpdate {
         return this == INITIALIZE ? declared : Collections.emptyList();
     }
 
+    // Wine 10.10 can lose in-memory registry writes if Android stops the first
+    // session before wineserver saves. Seed ordinary HKCU application settings
+    // in the offline prefix too. Leave redirected keys and complex values to
+    // the normal Win32 import, which still receives the entire validated list.
+    String initialUserSettings(String registry) {
+        if (this != INITIALIZE || registry.isEmpty()) return "";
+        String[] fields = registry.split("\0", -1);
+        StringBuilder out = new StringBuilder();
+        String previous = null;
+        for (int i = 0; i + 4 < fields.length; i += 4) {
+            String key = fields[i], name = fields[i + 1], kind = fields[i + 2], value = fields[i + 3];
+            if (!key.matches("(?i)HKCU\\\\Software\\\\(?!Classes(?:\\\\|$))[A-Z0-9_. \\\\-]+")
+                    || !name.matches("[A-Za-z0-9_. -]+")) continue;
+            String data;
+            if (kind.equals("REG_DWORD") && value.matches("[0-9a-f]{8}")) {
+                data = "dword:" + value;
+            } else if (kind.equals("REG_BINARY") && value.matches("[0-9a-f]{2,128}") && value.length() % 2 == 0) {
+                data = "hex:" + value.replaceAll("(..)(?=.)", "$1,");
+            } else if (kind.equals("REG_SZ") && value.matches("[ -~]{0,255}")) {
+                data = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+            } else continue;
+            if (!key.equals(previous)) {
+                out.append("\n[").append(key.substring(5).replace("\\", "\\\\")).append("]\n");
+                previous = key;
+            }
+            out.append('"').append(name).append("\"=").append(data).append('\n');
+        }
+        return out.toString();
+    }
+
     // The Wine helper truncates the initialization tail after importing it. A failed
     // first launch may retry an intact pending request, never recreate a missing one.
     byte[] launchData(String exe, String cwd, String command, String registry, File config) throws IOException {

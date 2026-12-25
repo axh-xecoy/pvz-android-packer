@@ -35,6 +35,23 @@ public final class PayloadUpdateTest {
         assert restart == PayloadUpdate.RESTART;
         assert upgrade == PayloadUpdate.UPGRADE;
         assert PayloadUpdate.decide(true, true, false) == upgrade;
+
+        String regPath = "HKCU\\Software\\Example\\Test";
+        String rows = String.join("\0",
+                regPath, "Enabled", "REG_DWORD", "00000001",
+                regPath, "Failure", "REG_SZ", "",
+                regPath, "Device", "REG_BINARY", "ab00cd",
+                regPath, "Label", "REG_SZ", "a\\b\"c",
+                "HKLM\\Software\\Example", "System", "REG_DWORD", "00000001",
+                "HKCU\\Software\\Classes\\Test", "Handler", "REG_SZ", "a",
+                regPath, "Other", "REG_SZ", "a\n[Other]",
+                regPath, "Value", "REG_EXPAND_SZ", "%windir%", "");
+        assert initial.initialUserSettings(rows).equals("\n[Software\\\\Example\\\\Test]\n"
+                + "\"Enabled\"=dword:00000001\n\"Failure\"=\"\"\n"
+                + "\"Device\"=hex:ab,00,cd\n\"Label\"=\"a\\\\b\\\"c\"\n");
+        assert upgrade.initialUserSettings(rows).isEmpty();
+        assert restart.initialUserSettings(rows).isEmpty();
+        assert initial.initialUserSettings("").isEmpty();
         assert PayloadUpdate.decide(true, false, true) == upgrade;
 
         Path removed = root.resolve("deleted.save");

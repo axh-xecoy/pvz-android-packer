@@ -354,6 +354,20 @@ final class PackagedPayload {
         require(type(paths.resolve(c, d, exe, true, exe.startsWith("C/"))) == OsConstants.S_IFREG,
                 "启动文件不存在: " + exe);
         File windows = paths.directory(c, "windows", false);
+        String defaults = update.initialUserSettings(registry);
+        if (!defaults.isEmpty()) {
+            File user = paths.child(wine, "user.reg");
+            require(type(user) == OsConstants.S_IFREG, "Wine 用户注册表无效");
+            String current;
+            try (InputStream in = new FileInputStream(user)) {
+                current = readText(in, MAX_STATE);
+            }
+            require(current.startsWith("WINE REGISTRY Version 2\n"), "Wine 用户注册表格式无效");
+            if (!current.endsWith(defaults)) {
+                writeRuntimeFile(user, new java.io.ByteArrayInputStream(
+                        (current + defaults).getBytes(StandardCharsets.UTF_8)));
+            }
+        }
         try (InputStream launcher = context.getAssets().open(ASSET_DIR + "/pack-launch.exe")) {
             writeRuntimeFile(paths.child(windows, "pack-launch.exe"), launcher);
         }
