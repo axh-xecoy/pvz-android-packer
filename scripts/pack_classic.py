@@ -9,7 +9,7 @@ import struct
 PRESET = 'pvz-classic-optimized'
 RENDERER = 'pvz-classic-renderer'
 GLES = 'pvz-classic-gles'
-GLES_DLL = '58a1a4b80d15f0e90dd22e2d2c8e0d46c4771272900e1ee57f75cd62625ad823'
+GLES_DLL = '9aa75d47268e4fc91cf5946c7b4c3924e5264389dee19f01b6f4641c175199fd'
 D3DIM700_DLL = '9b225c24cc7f53e350f654be35357601755dbf223a666aef4c76dbfc056f3ab0'
 RENDERER_DLL = 'ce96c500e71fdedc0d09b54e61935ea0bb9f7db5aee464c86325ed087ff80d54'
 ORIGINAL = 'dbb1251b225bb5079c0b24b71625d8901cf26dadbddbb2d8180bfb8be9cd9da4'
