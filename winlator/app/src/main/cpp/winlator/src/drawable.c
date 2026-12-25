@@ -220,16 +220,20 @@ Java_com_winlator_xserver_Drawable_drawAlphaMaskedBitmap(JNIEnv *env, jclass obj
 JNIEXPORT void JNICALL
 Java_com_winlator_xserver_Drawable_fromBitmap(JNIEnv *env, jclass obj, jobject bitmap,
                                               jobject data) {
-    char *dataAddr = (*env)->GetDirectBufferAddress(env, data);
-
     AndroidBitmapInfo info;
-    uint8_t *pixels;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || !info.width || !info.height ||
+        info.width > info.stride / 4) return;
 
-    AndroidBitmap_getInfo(env, bitmap, &info);
-    AndroidBitmap_lockPixels(env, bitmap, (void**)&pixels);
+    const size_t rowBytes = (size_t)info.width * 4;
+    uint8_t *dst = (*env)->GetDirectBufferAddress(env, data);
+    if (!dst || (*env)->GetDirectBufferCapacity(env, data) / info.height < (jlong)rowBytes) return;
 
-    for (int i = 0, size = info.width * info.height * 4; i < size; i++) {
-        memcpy(dataAddr + i, pixels + i, 4);
+    void *pixels;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return;
+    // The X drawable is packed, while Android may pad individual bitmap rows.
+    for (size_t y = 0; y < info.height; ++y) {
+        memcpy(dst + y * rowBytes, (const uint8_t *)pixels + y * info.stride, rowBytes);
     }
 
     AndroidBitmap_unlockPixels(env, bitmap);
