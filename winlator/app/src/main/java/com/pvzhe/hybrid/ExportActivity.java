@@ -1,6 +1,5 @@
 package com.pvzhe.hybrid;
 
-import android.animation.AnimatorInflater;
 import android.app.Activity;
 import android.app.Dialog;
 import android.app.AlertDialog;
@@ -9,9 +8,11 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.text.format.Formatter;
 import android.view.*;
@@ -32,6 +33,7 @@ import java.util.concurrent.*;
 public final class ExportActivity extends Activity {
     private static final int FILES = 1, TREE = 2, ZIP = 3, OUT_FILE = 4, OUT_TREE = 5, OUT_ZIP = 6;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
     private final Set<File> selected = new LinkedHashSet<>();
     private List<File> items = Collections.emptyList();
     private final Rows rows = new Rows();
@@ -139,7 +141,7 @@ public final class ExportActivity extends Activity {
     private TextView action(LinearLayout parent, String value, View.OnClickListener listener) {
         TextView view = text(value, 14, accent);
         view.setGravity(Gravity.CENTER);
-        view.setStateListAnimator(AnimatorInflater.loadStateListAnimator(this, R.animator.export_action));
+        view.setBackgroundResource(R.drawable.export_action);
         view.setPadding(dp(12), 0, dp(12), 0);
         view.setMinWidth(dp(48));
         view.setOnClickListener(listener);
@@ -178,21 +180,21 @@ public final class ExportActivity extends Activity {
         progress.setBackgroundColor(0x22FFFFFF);
         page.addView(progress, -1, dp(2));
         list = new ListView(this);
-        list.setSelector(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.export_highlight)),
-                null, new ColorDrawable(0xffffffff)));
+        // A list-wide ripple can keep drawing over the next directory at the same position.
+        list.setSelector(android.R.color.transparent);
         list.setDivider(new ColorDrawable(0x14FFFFFF));
         list.setDividerHeight(1);
         list.setAdapter(rows);
         list.setOnItemClickListener((parent, v, i, id) -> {
-            if (index < 0) {
-                run("正在打开" + labels[i] + "……", () -> loadDirectory(i, ""), () -> list.setSelection(0));
-                return;
+            if (busy) return;
+            if (index < 0) openRow(v, "正在打开" + labels[i] + "……", () -> loadDirectory(i, ""));
+            else {
+                File item = items.get(i);
+                if (selected.isEmpty() && item.isDirectory()) browse(item, v);
+                else toggle(item);
             }
-            File item = items.get(i);
-            if (selected.isEmpty() && item.isDirectory()) browse(item);
-            else toggle(item);
         });
-        list.setOnItemLongClickListener((parent, v, i, id) -> { if (index >= 0) toggle(items.get(i)); return true; });
+        list.setOnItemLongClickListener((parent, v, i, id) -> { if (!busy && index >= 0) toggle(items.get(i)); return true; });
         empty = text("此目录为空", 15, muted);
         empty.setGravity(Gravity.CENTER);
         FrameLayout body = new FrameLayout(this);
@@ -251,6 +253,7 @@ public final class ExportActivity extends Activity {
         public View getView(int i, View old, ViewGroup parent) {
             if (home) {
                 LinearLayout entry = row();
+                entry.setBackgroundResource(R.drawable.export_row);
                 entry.setPadding(dp(14), dp(14), dp(14), dp(14));
                 ImageView icon = new ImageView(ExportActivity.this);
                 icon.setImageResource(R.drawable.export_folder);
@@ -270,6 +273,7 @@ public final class ExportActivity extends Activity {
             LinearLayout line = (LinearLayout)old;
             if (line == null) {
                 line = row();
+                line.setBackgroundResource(R.drawable.export_row);
                 line.setPadding(dp(12), 0, dp(12), 0);
                 line.setMinimumHeight(dp(54));
                 TextView name = text("", 15, text);
@@ -285,7 +289,7 @@ public final class ExportActivity extends Activity {
             }
             File file = visible.get(i);
             boolean dir = file.isDirectory(), checked = selected.contains(file);
-            line.setBackgroundColor(checked ? 0x1F83D9CA : 0);
+            line.setActivated(checked);
             TextView name = (TextView)line.getChildAt(0);
             name.setText(file.getName());
             name.setCompoundDrawablesWithIntrinsicBounds(dir ? R.drawable.export_folder : R.drawable.export_file, 0, 0, 0);
@@ -324,16 +328,22 @@ public final class ExportActivity extends Activity {
             status.setText("待" + (clipboard.moving ? "移动 " : "复制 ") + clipboard.entries.size() + " 项    ·    同名时自动编号");
         send.setText(selected.isEmpty() ? "导出全部" : "导出");
         send.setEnabled(!items.isEmpty());
+        send.setAlpha(items.isEmpty() ? 0.4f : 1f);
         empty.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
         rows.notifyDataSetChanged();
     }
 
-    private void browse(File dir) {
-        run("正在读取……", () -> items = store.list(dir), () -> {
+    private void openRow(View row, String message, Operation read) {
+        // Keep the tapped row lit during fast reads. Back navigation has no tapped row.
+        if (row != null) row.setActivated(true);
+        long showAfter = row == null ? 0 : SystemClock.uptimeMillis() + 100;
+        run(message, read, () -> list.setSelection(0), null, showAfter);
+    }
+
+    private void browse(File dir, View row) {
+        openRow(row, "正在读取……", () -> {
+            items = store.list(dir);
             current = dir;
-            selected.clear();
-            refresh();
-            list.setSelection(0);
         });
     }
 
@@ -348,7 +358,7 @@ public final class ExportActivity extends Activity {
             refresh();
             list.setSelection(0);
         }
-        else browse(current.getParentFile());
+        else browse(current.getParentFile(), null);
     }
 
     private AlertDialog.Builder dialog(String heading) {
@@ -810,6 +820,10 @@ public final class ExportActivity extends Activity {
     }
 
     private void run(String message, Operation task, Runnable done, Runnable retry) {
+        run(message, task, done, retry, 0);
+    }
+
+    private void run(String message, Operation task, Runnable done, Runnable retry, long showAfter) {
         if (busy) return;
         if (!opened) for (View action : new View[]{receive, send, more}) action.setVisibility(View.GONE);
         notice.removeCallbacks(dismissNotice);
@@ -817,9 +831,13 @@ public final class ExportActivity extends Activity {
         busy = true;
         selectionBar.setVisibility(View.GONE);
         pasteBar.setVisibility(View.GONE);
-        status.setText(message);
-        empty.setVisibility(View.GONE);
-        progress.setVisibility(View.VISIBLE);
+        Runnable showProgress = () -> {
+            status.setText(message);
+            empty.setVisibility(View.GONE);
+            progress.setVisibility(View.VISIBLE);
+        };
+        if (showAfter == 0) showProgress.run();
+        else ui.postAtTime(showProgress, showAfter + 50);
         list.setEnabled(false);
         receive.setEnabled(false);
         send.setEnabled(false);
@@ -827,8 +845,10 @@ public final class ExportActivity extends Activity {
         IO.execute(() -> {
             try {
                 task.execute();
-                runOnUiThread(() -> complete(done, null, retry));
+                ui.removeCallbacks(showProgress);
+                ui.postAtTime(() -> complete(done, null, retry), Math.max(showAfter, SystemClock.uptimeMillis()));
             } catch (Exception e) {
+                ui.removeCallbacks(showProgress);
                 runOnUiThread(() -> complete(done, e, retry));
             }
         });

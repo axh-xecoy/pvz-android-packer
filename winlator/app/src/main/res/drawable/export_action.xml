@@ -1,0 +1,9 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android" android:exitFadeDuration="130">
+    <item android:state_enabled="true" android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/export_highlight" />
+            <corners android:radius="10dp" />
+        </shape>
+    </item>
+    <item android:state_focused="true" android:drawable="@color/export_highlight" />
+</selector>
