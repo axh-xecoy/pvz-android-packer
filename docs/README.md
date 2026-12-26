@@ -68,6 +68,6 @@
 | --- | --- |
 | 启动与片头 | [启动到选卡](66-startup-to-fog.md) · [图形查询](67-gladio-startup.md) · [片头七秒](69-gladio-logo.md) · [EA 标志淡入淡出](79-intro-fade.md) |
 | 镜头平移 | [抽奖盒子开场与 GLX 纹理同步](80-glx-handoff.md) |
-| 后台与音频 | [后台恢复](64-background-resume.md) · [Wine ALSA 调查稿](winealsa-issue-draft.md) · [Bugzilla 草稿](winealsa-bugzilla.txt) |
+| 后台与音频 | [加载时的 DirectSound 对照](81-directsound.md) · [后台恢复](64-background-resume.md) · [Wine ALSA 调查稿](winealsa-issue-draft.md) · [Bugzilla 草稿](winealsa-bugzilla.txt) |
 | 忧郁南瓜头 3 | [双机基线](71-pumpkin.md) · [混合状态](72-blend.md) · [绘制批次](73-scene-runs.md) · [长帧与重进](74-scene-cpu.md) · [字节指令对照](75-scene-byte.md) |
 | 图鉴与整体验收 | [首开图鉴](76-almanac.md) · [纹理搬运](77-atlas-pixels.md) · [3.21 双机复测](78-release-321.md) |
