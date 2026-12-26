@@ -162,7 +162,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         // Pointer.setButton has already updated the state. X11 reports the
         // button and modifier state immediately before this transition.
         Bitmask state = getKeyButMask();
-        state.set(button.flag(), !pressed);
+        if (button.code() <= 5) state.set(button.flag(), !pressed);
         short x = xServer.pointer.getX();
         short y = xServer.pointer.getY();
         FullscreenTransformation transformation = target.getFullscreenTransformation();
@@ -332,7 +332,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
 
     public Bitmask getKeyButMask() {
         Bitmask keyButMask = new Bitmask();
-        keyButMask.join(xServer.pointer.getButtonMask());
+        keyButMask.set(xServer.pointer.getButtonMask().getBits() & Pointer.CORE_BUTTON_MASK);
         keyButMask.join(xServer.keyboard.getModifiersMask());
         return keyButMask;
     }

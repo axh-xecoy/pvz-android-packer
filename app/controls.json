@@ -4,5 +4,13 @@
   "wasdSwitch": true,
   "input": true,
   "keyboard": true,
-  "mouse": true
+  "mouse": true,
+  "customs": [
+    { "side": "left", "label": "铲子", "bind": "1", "icon": "icons/shovel.svg", "iconPosition": "top" },
+    { "side": "left", "label": "暂停", "bind": "SPACE", "icon": "icons/pause.svg", "iconPosition": "top" },
+    { "side": "left", "label": "时停", "bind": "7", "icon": "icons/time.svg", "iconPosition": "top" },
+    { "side": "left", "label": "加速", "bind": "5", "icon": "icons/speed.svg", "iconPosition": "top" },
+    { "side": "left", "label": "植物", "bind": "4", "icon": "icons/health.svg", "iconPosition": "bottom" },
+    { "side": "left", "label": "僵尸", "bind": "2", "icon": "icons/health.svg", "iconPosition": "bottom" }
+  ]
 }

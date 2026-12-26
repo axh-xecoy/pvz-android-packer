@@ -137,6 +137,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
         viewTransformation.update(surfaceWidth, surfaceHeight, sceneW, sceneH);
         viewportNeedsUpdate = true;
+        reportViewport();
         android.util.Log.d("PVZHE", "surface="+surfaceWidth+"x"+surfaceHeight
                 +" screen="+xServer.screenInfo.width+"x"+xServer.screenInfo.height
                 +" scene="+sceneX+","+sceneY+" "+sceneW+"x"+sceneH
@@ -144,6 +145,12 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
                 +" offset="+viewTransformation.viewOffsetX+","+viewTransformation.viewOffsetY
                 +" aspect="+viewTransformation.aspect);
         xServerView.requestRender();
+    }
+
+    // Report only geometry changes. Effects may reset the GL viewport every frame.
+    private void reportViewport() {
+        xServerView.updateViewport(surfaceWidth, fullscreen ? 0 : viewTransformation.viewOffsetX,
+                fullscreen ? surfaceWidth : viewTransformation.viewWidth);
     }
 
     /** 场景矩形的当前值：{x, y, width, height}，供输入层换算触点 */
@@ -212,6 +219,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             fullscreen = !fullscreen;
             toggleFullscreen = false;
             viewportNeedsUpdate = true;
+            reportViewport();
         }
 
         if (effectComposer.hasEffects()) {

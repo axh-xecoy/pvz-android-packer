@@ -17,8 +17,10 @@ app/game/
 | 位置 | 如何填写 |
 | --- | --- |
 | [app/pack.json](app/pack.json) | 设置名称、安装 ID、版本和启动方式 |
+| [app/tips.json](app/tips.json) | 可选。每次启动随机显示一条加载小贴士 |
 | `app/icon.ico` | 可选。省略时先尝试从 EXE 提取图标，再回退到默认图标 |
-| [app/controls.json](app/controls.json) | 选择要显示的屏幕控件 |
+| [app/controls.json](app/controls.json) | 选择预设控件，或用 `customs` 添加快捷键 |
+| [app/icons/](app/icons/) | 可选。自定义按钮使用的 SVG 图标 |
 | `app/overlay/` | 可选。首次启动时按目录结构写入 Wine 的 C 盘。例如 `app/overlay/ProgramData/MyGame/options.ini` 会写入 `C:/ProgramData/MyGame/options.ini` |
 | [app/registry.json](app/registry.json) | 首次启动时写入的注册表项。无需预填时写 `[]` |
 
@@ -76,6 +78,20 @@ PlantsVsZombies.exe
 
 如果使用无交互启动器，把 `exec` 换成它的命令，例如 `"exec": "Launcher.exe --start"`，让 `exe` 保留实际游戏的文件名。脚本或启动器负责启动游戏，打包器不会再启动一次。加载页会等目标游戏出现可见画面，命令行窗口不会触发切换。
 
+### 在加载页显示小贴士
+
+在 `app/tips.json` 里写一个字符串数组。每次启动随机抽取一项，显示在「游戏加载中……」下方，直到进入游戏。省略文件或写 `[]` 即可隐藏。
+
+```json
+[
+  "双指上下滑动，可以滚动列表。",
+  "双指上下滑动，可以滚动列表。",
+  "试试在帮助里查看常用快捷键。"
+]
+```
+
+每个位置被抽到的机会相同。上例中，双指滑动的提示出现两次，显示概率为 2/3。
+
 ### 在手机浏览器中打开网页
 
 当游戏通过 Windows 系统默认浏览器打开 HTTP 或 HTTPS 链接时，打包器会将网址转交给安卓系统，优先使用手机的默认浏览器。例如，游戏自行检测到新版本后，可以用这种方式跳转到发布页。无需在 `pack.json` 中配置网址。游戏内嵌的网页和普通网络请求不受影响。[查看调用示例](docs/02-boot-flow.md#从游戏打开网页)
@@ -115,12 +131,45 @@ PlantsVsZombies.exe
 
 **如何保持按键？** 在自由模式中点「粘滞」，再点「左键」保持按下。移动光标到目标位置后再点「左键」放下。中键、右键和两个滚动键也能这样切换。关闭「粘滞」、退出自由模式或切到后台都会释放按键并停止滚动。
 
+### 自定义游戏快捷键
+
+在 `controls.json` 中增加 `customs`，每个按钮可以单独选择排列定位或自由定位。请从 [键盘和鼠标 `bind` 完整映射表](docs/controls-bind.md) 选择游戏使用的键名。数字键也用字符串，例如主键盘的 `"1"` 和小键盘的 `"KP_1"`。
+
+```json
+{
+  "keyboard": true,
+  "customs": [
+    { "side": "left-top", "label": "暂停", "bind": "SPACE" },
+    { "side": "right-bottom", "label": "铲子", "bind": "1", "icon": "icons/shovel.svg", "iconPosition": "top" },
+    { "x": 0.5, "y": 0.95, "label": "右键", "bind": "MOUSE_RIGHT" }
+  ]
+}
+```
+
+| 排列定位 `side` | 左侧 | 右侧 |
+| --- | --- | --- |
+| 靠上 | `left-top` | `right-top` |
+| 居中 | `left` | `right` |
+| 靠下 | `left-bottom` | `right-bottom` |
+
+同组自定义按钮按配置顺序从上往下排。已开启的键盘、鼠标、输入法和 WASD 开关排在 `right-top` 最前面，和右侧自定义按钮一起计算间距。
+
+游戏画面两侧有黑边时，左右两列按钮会尽量在各自的黑边里居中。默认圆形按钮的外圈距屏幕边缘 10 dp，黑边够宽时最多增加到 20 dp。系统要求的安全距离优先。
+
+自由定位时省略 `side`，同时填写 0 到 1 的 `x`、`y`。左上角为 `0, 0`，右下角为 `1, 1`。横屏翻转后会重新计算位置。
+
+遇到挖孔时，按钮只沿竖直方向移动，优先移到剩余空间较多的一侧，一样多时向下移。同列空间不足时，整列一起压缩间距，允许重叠，保持屏幕边距。自由定位也允许按钮重叠。
+
+纯文字按钮可以用 `\n` 换行。提供 `icon` 时默认只显示 SVG。在同一个按钮上加 `"iconPosition": "top"` 或 `"iconPosition": "bottom"`，可将图标放在文字上方或下方。
+
+按下时按钮亮起，松手时立即释放按键，高亮再保留 100 毫秒。暂停、加速等效果由游戏决定。没有快捷键需求时可删除整个 `customs`。更多位置、大小和鼠标绑定示例见[自定义按钮](docs/15-packager-quickstart.md#自定义按钮)。
+
 ## 4. 校验并打包
 
 准备 Python 3.10+、JDK 21 和 [Android 构建工具](docs/03-build-env.md)，将 `zstd` 加入 PATH。在仓库根目录运行以下命令。
 
 ```powershell
-python -m pip install Pillow
+python -m pip install Pillow resvg-py
 pwsh -File scripts/check-env.ps1 -CustomId
 python scripts/pack-game.py --validate-only
 python scripts/pack-game.py

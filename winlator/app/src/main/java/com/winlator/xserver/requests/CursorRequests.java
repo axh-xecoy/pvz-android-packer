@@ -5,6 +5,7 @@ import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
 import com.winlator.xserver.Cursor;
 import com.winlator.xserver.Pixmap;
+import com.winlator.xserver.Pointer;
 import com.winlator.xserver.XClient;
 import com.winlator.xserver.errors.BadIdChoice;
 import com.winlator.xserver.errors.BadMatch;
@@ -53,15 +54,14 @@ public abstract class CursorRequests {
 
     public static void getPointerMapping(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
         try (XStreamLock lock = outputStream.lock()) {
-            final byte[] buttonsMap = {1, 2, 3};
-            byte length = (byte)buttonsMap.length;
+            byte length = Pointer.MAX_BUTTONS;
 
             outputStream.writeByte((byte) 1);
             outputStream.writeByte(length);
             outputStream.writeShort(client.getSequenceNumber());
             outputStream.writeInt((length + 3) / 4);
             outputStream.writePad(24);
-            outputStream.write(buttonsMap);
+            for (byte button = 1; button <= length; button++) outputStream.writeByte(button);
             outputStream.writePad(-length & 3);
         }
     }

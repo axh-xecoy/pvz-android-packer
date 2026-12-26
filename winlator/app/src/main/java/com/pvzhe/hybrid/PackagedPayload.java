@@ -800,10 +800,17 @@ final class PackagedPayload {
             case STRING:
                 return reader.nextString();
             case NUMBER:
+                String number = reader.nextString();
                 try {
-                    return Long.valueOf(reader.nextString());
+                    // Fractional control positions and opacity are valid. Keep
+                    // integers exact so integer-only fields still reject doubles.
+                    if (number.indexOf('.') < 0 && number.indexOf('e') < 0 && number.indexOf('E') < 0)
+                        return Long.valueOf(number);
+                    double fraction = Double.parseDouble(number);
+                    require(Double.isFinite(fraction), "无效的 JSON 数值");
+                    return fraction;
                 } catch (NumberFormatException e) {
-                    throw new IOException("Phase 1 清单只接受整数", e);
+                    throw new IOException("无效的 JSON 数值", e);
                 }
             case BOOLEAN:
                 return reader.nextBoolean();

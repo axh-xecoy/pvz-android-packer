@@ -8,13 +8,14 @@ import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
 import com.winlator.xserver.Keyboard;
 import com.winlator.xserver.XClient;
+import com.winlator.xserver.XKeycode;
 import com.winlator.xserver.errors.XRequestError;
 
 import java.io.IOException;
 
 public abstract class KeyboardRequests {
     public static void getKeyboardMapping(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
-        byte firstKeycode = inputStream.readByte();
+        int firstKeycode = inputStream.readUnsignedByte();
         int count = inputStream.readUnsignedByte();
         inputStream.skip(2);
 
@@ -45,11 +46,20 @@ public abstract class KeyboardRequests {
     public static void getModifierMapping(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
-            outputStream.writeByte((byte)1);
+            outputStream.writeByte((byte)2);
             outputStream.writeShort(client.getSequenceNumber());
-            outputStream.writeInt(2);
+            outputStream.writeInt(4);
             outputStream.writePad(24);
-            outputStream.writePad(8);
+            // Two keycodes per Shift, Lock, Control, Mod1..Mod5 slot.
+            outputStream.write(new byte[] {
+                    XKeycode.KEY_SHIFT_L.id, XKeycode.KEY_SHIFT_R.id,
+                    XKeycode.KEY_CAPS_LOCK.id, 0,
+                    XKeycode.KEY_CTRL_L.id, XKeycode.KEY_CTRL_R.id,
+                    XKeycode.KEY_ALT_L.id, XKeycode.KEY_ALT_R.id,
+                    XKeycode.KEY_NUM_LOCK.id, 0, 0, 0,
+                    XKeycode.KEY_WIN_L.id, XKeycode.KEY_WIN_R.id,
+                    XKeycode.KEY_SCROLL_LOCK.id, 0
+            });
         }
     }
 }

@@ -4,6 +4,10 @@
 !/app/icon.ico
 !/app/registry.json
 !/app/controls.json
+!/app/tips.json
+!/app/icons/
+/app/icons/*
+!/app/icons/*.svg
 !/app/game/
 !/app/overlay/
 /app/game/*

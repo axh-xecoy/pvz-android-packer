@@ -7,17 +7,20 @@ import java.util.ArrayList;
 
 public class Pointer {
     public enum Button {
-        BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SCROLL_UP, BUTTON_SCROLL_DOWN, BUTTON_SCROLL_CLICK_LEFT, BUTTON_SCROLL_CLICK_RIGHT;
+        BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SCROLL_UP, BUTTON_SCROLL_DOWN,
+        BUTTON_SCROLL_CLICK_LEFT, BUTTON_SCROLL_CLICK_RIGHT, BUTTON_X1, BUTTON_X2;
 
         public byte code() {
             return (byte)(ordinal() + 1);
         }
 
         public int flag() {
-            return 1<<(code() + MAX_BUTTONS);
+            // The five core X11 buttons occupy bits 8..12 regardless of device size.
+            return 1 << (code() + 7);
         }
     }
-    public static final byte MAX_BUTTONS = 7;
+    public static final byte MAX_BUTTONS = (byte)Button.values().length;
+    static final int CORE_BUTTON_MASK = 0x1f00;
     private final ArrayList<OnPointerMotionListener> onPointerMotionListeners = new ArrayList<>();
     private final Bitmask buttonMask = new Bitmask();
     private final XServer xServer;

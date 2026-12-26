@@ -12,6 +12,7 @@ import com.winlator.xserver.XServer;
 @SuppressLint("ViewConstructor")
 public class XServerView extends GLSurfaceView {
     private final GLRenderer renderer;
+    private float leftBarFraction, rightBarFraction;
 
     public XServerView(Context context, XServer xServer) {
         super(context);
@@ -26,5 +27,27 @@ public class XServerView extends GLSurfaceView {
 
     public GLRenderer getRenderer() {
         return renderer;
+    }
+
+    // Snapshot the actual viewport on the GL thread. Surface pixels need not
+    // match Android layout pixels, so convert to view coordinates at layout time.
+    public void updateViewport(int surfaceWidth, int offsetX, int contentWidth) {
+        if (surfaceWidth <= 0 || contentWidth <= 0) return;
+        float left = Math.max(0, offsetX) / (float)surfaceWidth;
+        float right = Math.max(0, surfaceWidth - offsetX - contentWidth) / (float)surfaceWidth;
+        post(() -> {
+            if (left == leftBarFraction && right == rightBarFraction) return;
+            leftBarFraction = left;
+            rightBarFraction = right;
+            requestLayout();
+        });
+    }
+
+    public int getLeftBarWidth() {
+        return Math.round(getWidth() * leftBarFraction);
+    }
+
+    public int getRightBarWidth() {
+        return Math.round(getWidth() * rightBarFraction);
     }
 }

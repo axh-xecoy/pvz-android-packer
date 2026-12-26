@@ -39,7 +39,7 @@ public final class GameStartup {
         this.firstFrame = firstFrame;
         this.ready = ready;
         cover = activity.getLayoutInflater().inflate(R.layout.activity_boot, parent, false);
-        BootActivity.bindBrand(activity, cover);
+        BootActivity.bindBrand(activity, cover, activity.getIntent().getStringExtra(BootActivity.EXTRA_LOADING_TIP));
         cover.setClickable(true);
         cover.setElevation(12 * activity.getResources().getDisplayMetrics().density);
         ((TextView) cover.findViewById(R.id.boot_status)).setText(R.string.packaged_game_loading);

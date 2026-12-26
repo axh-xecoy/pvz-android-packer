@@ -20,6 +20,8 @@ import androidx.core.view.WindowInsetsCompat;
 import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
 
+import java.util.Random;
+
 /**
  * 唯一入口：显示品牌页 → 自动部署 → 直接进游戏。
  * 用户全程看不到容器列表、设置页、文件管理器。
@@ -27,6 +29,7 @@ import com.winlator.XServerDisplayActivity;
 public class BootActivity extends Activity implements Provisioner.Progress {
 
     private static final String PREFS = "pvzhe";
+    static final String EXTRA_LOADING_TIP = "loading_tip";
     private static final String KEY_ATTEMPT = "attempt";
     private static final String KEY_LAST_LAUNCH_AT = "last_launch_at";
     private static final String KEY_RAPID_COUNT = "rapid_count";
@@ -38,6 +41,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     private TextView statusView;
     private ProgressBar progressView;
     private StartupProgress startupProgress;
+    private String loadingTip;
     private boolean started;
     private boolean packaged;
 
@@ -53,13 +57,31 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         packaged = GameProfile.isPackagedBuild(this);
         if (packaged) {
             View root = getWindow().getDecorView();
-            bindBrand(this, root);
+            if (savedInstanceState != null) {
+                loadingTip = savedInstanceState.getString(EXTRA_LOADING_TIP);
+            } else {
+                // Sample a slot, not a distinct string. Repeated entries carry more weight.
+                String[] tips = getResources().getStringArray(R.array.pack_loading_tips);
+                if (tips.length > 0) loadingTip = tips[new Random().nextInt(tips.length)];
+            }
+            bindBrand(this, root, loadingTip);
             startupProgress = new StartupProgress(root);
         }
         if (packaged || !requestStoragePermission()) start();
     }
 
-    static void bindBrand(Activity activity, View screen) {
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString(EXTRA_LOADING_TIP, loadingTip);
+    }
+
+    static void bindBrand(Activity activity, View screen, String loadingTip) {
+        if (loadingTip != null) {
+            TextView tip = screen.findViewById(R.id.boot_tip);
+            tip.setText(loadingTip);
+            tip.setVisibility(View.VISIBLE);
+        }
         android.widget.ImageView icon = screen.findViewById(R.id.boot_icon);
         icon.setImageDrawable(activity.getApplicationInfo().loadIcon(activity.getPackageManager()));
         icon.setVisibility(View.VISIBLE);
@@ -133,6 +155,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         launchState.apply();
 
         started = true;
+        if (loadingTip != null) findViewById(R.id.boot_tip).setVisibility(View.VISIBLE);
         if (packaged) startupProgress.prepare(0);
 
         final int attempt = prefs.getInt(KEY_ATTEMPT, 0);
@@ -150,6 +173,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
 
     /** 连续 N 次快速失败后停手，给出可读的原因而不是继续崩 */
     private void showCrashLoop(int count) {
+        findViewById(R.id.boot_tip).setVisibility(View.GONE);
         if (progressView != null) progressView.setVisibility(View.INVISIBLE);
         statusView.setText("游戏连续启动失败 " + count + " 次，已停止自动重试\n"
                 + (packaged ? "可以点这里再试一次" : "可以点这里再试一次；如果仍然失败，把 /sdcard/PvZHE/probe.txt 发出来"));
@@ -195,6 +219,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
             intent.putExtra("legacy_d3d7", profile.packagedPayload.legacyD3D7);
             intent.putExtra("cmp_box64", profile.packagedPayload.cmpBox64);
             intent.putExtra("controls_json", profile.packagedPayload.controlsJson);
+            intent.putExtra(EXTRA_LOADING_TIP, loadingTip);
             intent.putExtra("packaged_exe_dos", result.packagedExeDos);
             intent.putExtra("packaged_cwd_dos", result.packagedCwdDos);
         }
@@ -205,6 +230,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     }
 
     private void fail(Throwable t) {
+        findViewById(R.id.boot_tip).setVisibility(View.GONE);
         if (packaged) startupProgress.hide();
         String message = t.getMessage();
         statusView.setText("启动失败：" + (message != null ? message : t.getClass().getSimpleName())

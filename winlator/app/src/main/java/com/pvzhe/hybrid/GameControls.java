@@ -1,6 +1,7 @@
 package com.pvzhe.hybrid;
 
 import android.app.Activity;
+import android.graphics.Rect;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -13,6 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.core.graphics.Insets;
+import androidx.core.view.DisplayCutoutCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.winlator.R;
@@ -20,8 +22,11 @@ import com.winlator.widget.MouseGesture.Mode;
 import com.winlator.widget.TouchpadView;
 import com.winlator.xserver.XServer;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+
+import java.util.ArrayList;
 
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -31,8 +36,10 @@ public final class GameControls {
     private final FrameLayout root;
     private final XServer server;
     private final TouchpadView touchpad;
-    private final LinearLayout column;
+    private final ArrayList<View> tools = new ArrayList<>(4);
     private final RenderModeBadge fps = new RenderModeBadge();
+    private final CustomButtons buttons;
+    private View fpsView;
     private WasdPad pad;
     private GameKeyboard keyboard;
     private GameMouse mouse;
@@ -56,11 +63,9 @@ public final class GameControls {
         }
 
         if (config.optBoolean("fps", json == null)) {
-            root.addView(fps.start(activity), placement(Gravity.TOP | Gravity.LEFT, 6));
+            fpsView = fps.start(activity);
+            root.addView(fpsView, placement(Gravity.TOP | Gravity.LEFT, 6));
         }
-
-        column = new LinearLayout(activity);
-        column.setOrientation(LinearLayout.VERTICAL);
         if (config.optBoolean("keyboard")) {
             keyboardButton = iconButton(R.drawable.ic_game_keyboard, "显示虚拟键盘", this::toggleKeyboard);
         }
@@ -101,9 +106,12 @@ public final class GameControls {
                 if (!closeKeyboard()) updatePad();
             });
         }
-        if (column.getChildCount() > 0) {
-            root.addView(column, placement(Gravity.TOP | Gravity.RIGHT, 6));
-        }
+        JSONArray rows = config.optJSONArray("customs");
+        buttons = new CustomButtons(root, server, tools, rows != null ? rows : new JSONArray());
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) onWindowInsets(root.getRootWindowInsets());
+            buttons.layout(fpsView, pad, mouse, keyboard);
+        });
 
         padEnabled = config.optBoolean("wasd");
         if (padEnabled || padButton != null) {
@@ -136,8 +144,13 @@ public final class GameControls {
         // The ring is inset by 4 dp on each side. Keep the entire 48 dp target clickable.
         view.setBackgroundResource(R.drawable.game_tool_button);
         view.setContentDescription(description);
-        view.setOnClickListener(v -> action.run());
-        column.addView(view, dp(48), dp(48));
+        // A quick tap can still be in Android's pre-pressed state at ACTION_UP.
+        Runnable highlight = GameKey.releaseHighlight(view);
+        view.setOnClickListener(v -> {
+            highlight.run();
+            action.run();
+        });
+        tools.add(view);
     }
 
     private void updatePad() {
@@ -153,15 +166,7 @@ public final class GameControls {
     public void onWindowInsets(WindowInsets insets) {
         if (insets == null) return;
         WindowInsetsCompat window = WindowInsetsCompat.toWindowInsetsCompat(insets, root);
-        if (column.getChildCount() > 0) {
-            Insets cutout = window.getInsets(WindowInsetsCompat.Type.displayCutout());
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) column.getLayoutParams();
-            int right = Math.max(dp(6), cutout.right);
-            if (lp.rightMargin != right) {
-                lp.rightMargin = right;
-                column.setLayoutParams(lp);
-            }
-        }
+        layoutColumns(window);
         Insets safe = window.getInsets(
                 WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.systemGestures()
                         | WindowInsetsCompat.Type.navigationBars());
@@ -172,6 +177,23 @@ public final class GameControls {
         updateMargins(mouse, padSide, bottom);
         updateMargins(pad, padSide, bottom);
         updateMargins(keyboard, side, dp(8));
+    }
+
+    private void layoutColumns(WindowInsetsCompat window) {
+        Insets bars = window.getInsets(WindowInsetsCompat.Type.navigationBars());
+        Insets cutout = window.getInsets(WindowInsetsCompat.Type.displayCutout());
+        int edge = Math.max(dp(6), Math.max(bars.left, bars.right));
+        int top = Math.max(dp(6), Math.max(bars.top, cutout.top));
+        int bottom = Math.max(dp(6), Math.max(bars.bottom, cutout.bottom));
+        Rect hole = new Rect();
+        DisplayCutoutCompat display = window.getDisplayCutout();
+        if (display != null && (cutout.left > edge || cutout.right > edge)) {
+            for (Rect rect : display.getBoundingRects()) hole.union(rect);
+        }
+        // With a known camera position use vertical clearance only. If the
+        // device supplies just insets, mirror them to keep both edges aligned.
+        if (hole.isEmpty()) edge = Math.max(edge, Math.max(cutout.left, cutout.right));
+        buttons.setInsets(Insets.of(edge, top, edge, bottom), hole);
     }
 
     private void updateMargins(View panel, int side, int bottom) {
@@ -256,6 +278,7 @@ public final class GameControls {
 
     public void releaseAll() {
         touchpad.cancelTouchGesture();
+        buttons.releaseAll();
         if (pad != null) pad.releaseAll();
         if (keyboard != null) keyboard.releaseAll();
         if (mouse != null) mouse.releaseAll();

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string-array name="pack_loading_tips" translatable="false" />
+
     <string-array name="screen_size_entries">
         <item>@string/custom</item>
         <item>640x360 (16:9)</item>

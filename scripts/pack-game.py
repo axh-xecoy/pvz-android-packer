@@ -2,7 +2,7 @@
 """Validate or build a game APK. Use 'init DIRECTORY' to create a pack. Never installs."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unicodedata
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
@@ -56,6 +57,8 @@ class Pack:
     icon: Path | None
     files: dict
     detected_exe_sha256: str | None = None
+    control_icons: dict = field(default_factory=dict)
+    tips: list[str] = field(default_factory=list)
 
 
 def closed_object(value, location, required, optional=()):
@@ -223,13 +226,147 @@ def load_definition(root, name):
             raise PackError(f"{name}: {exc}") from exc
 
 
-def controls_config(values):
-    closed_object(values, "controls.json", (), DEFAULT_CONTROLS)
-    for key, value in values.items():
-        if type(value) is not bool:
+def load_tips(root):
+    if not any(name_key(p.name) == "tips.json" for p in root.iterdir()):
+        return []
+    tips = load_definition(root, "tips.json")
+    if not isinstance(tips, list):
+        raise PackError("tips.json must be an array of strings")
+    for i, tip in enumerate(tips):
+        safe_text(tip.replace("\n", " ") if isinstance(tip, str) else tip, f"tips.json[{i}]")
+    # Each array position has one vote. Preserve duplicates and their order.
+    return tips
+
+
+BUTTON_BINDS = frozenset("""
+    A B C D E F G H I J K L M N O P Q R S T U V W X Y Z
+    0 1 2 3 4 5 6 7 8 9
+    F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24
+    ESC SPACE ENTER TAB BKSP DEL INSERT HOME END PRIOR NEXT LEFT RIGHT UP DOWN
+    SHIFT_L SHIFT_R CTRL_L CTRL_R ALT_L ALT_R WIN_L WIN_R MENU
+    CAPS_LOCK NUM_LOCK SCROLL_LOCK PRTSCN PAUSE
+    GRAVE MINUS EQUAL BRACKET_LEFT BRACKET_RIGHT BACKSLASH SEMICOLON APOSTROPHE COMMA PERIOD SLASH ISO_102
+    KP_0 KP_1 KP_2 KP_3 KP_4 KP_5 KP_6 KP_7 KP_8 KP_9
+    KP_ADD KP_SUBTRACT KP_MULTIPLY KP_DIVIDE KP_DEL KP_ENTER
+    VOL_MUTE VOL_DOWN VOL_UP MEDIA_NEXT MEDIA_PLAY_PAUSE MEDIA_PREV MEDIA_STOP
+    BROWSER_BACK BROWSER_FORWARD BROWSER_HOME BROWSER_REFRESH BROWSER_STOP BROWSER_SEARCH BROWSER_FAVORITES
+    MOUSE_LEFT MOUSE_MIDDLE MOUSE_RIGHT MOUSE_X1 MOUSE_X2
+    WHEEL_UP WHEEL_DOWN WHEEL_LEFT WHEEL_RIGHT
+    MOUSE_MOVE_LEFT MOUSE_MOVE_RIGHT MOUSE_MOVE_UP MOUSE_MOVE_DOWN
+""".split())
+BUTTON_SIDES = ("left", "left-top", "left-bottom", "right", "right-top", "right-bottom")
+
+
+def render_control_icon(root, value, location, pixels, *, stacked=False):
+    """Rasterize once on the build host. Only local, self-contained vectors are accepted."""
+    parts = relative_parts(value, location)
+    if len(parts) != 2 or parts[0] != "icons" or not parts[1].lower().endswith(".svg"):
+        raise PackError(f"{location} must be icons/<name>.svg")
+    path = resolve_relative_file(root, parts, location)
+    if path.stat().st_size > 256 * 1024:
+        raise PackError(f"{location} exceeds 256 KiB")
+    try:
+        import resvg_py
+        from PIL import Image
+        from io import BytesIO
+    except ImportError as error:
+        raise PackError(f"{location}: run python -m pip install resvg-py Pillow") from error
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+        if "<!DOCTYPE" in text or "<!ENTITY" in text:
+            raise ValueError("DTD and entities are not supported")
+        svg = ET.fromstring(text)
+        if svg.tag != "{http://www.w3.org/2000/svg}svg":
+            raise ValueError("expected an SVG document with the SVG namespace")
+        for element in svg.iter():
+            if element.tag.split("}")[-1] in ("image", "feImage", "script", "foreignObject"):
+                raise ValueError("only self-contained vector graphics are supported")
+            for key, ref in element.attrib.items():
+                if key.split("}")[-1] == "href" and not ref.startswith("#"):
+                    raise ValueError("external references are not supported")
+        # Standalone icons occupy a square. Stacked icons keep their aspect ratio so a
+        # short underline or meter does not reserve a full square next to the label.
+        if "viewBox" not in svg.attrib:
+            w, h = (float(svg.get(k, "").removesuffix("px")) for k in ("width", "height"))
+            if not (0 < w < float("inf") and 0 < h < float("inf")):
+                raise ValueError("invalid SVG dimensions")
+            svg.set("viewBox", f"0 0 {w} {h}")
+        width = height = pixels
+        if stacked:
+            _, _, w, h = map(float, svg.get("viewBox").replace(",", " ").split())
+            if not (0 < w < float("inf") and 0 < h < float("inf")):
+                raise ValueError("invalid SVG viewBox")
+            width = max(1, round(pixels * (w / max(w, h))))
+            height = max(1, round(pixels * (h / max(w, h))))
+        svg.set("width", str(width))
+        svg.set("height", str(height))
+        image = resvg_py.svg_to_bytes(svg_string=ET.tostring(svg, encoding="unicode"),
+                                      width=width, height=height, skip_system_fonts=True)
+        with Image.open(BytesIO(image)) as bitmap:
+            if not bitmap.convert("RGBA").getbbox():
+                raise ValueError("empty icon (convert text to outlines)")
+        return image
+    except (ValueError, OSError, RuntimeError, ET.ParseError) as error:
+        raise PackError(f"{location}: invalid SVG {value}: {error}") from error
+
+
+def custom_button(row, index, root, icons):
+    loc = f"controls.json.customs[{index}]"
+    closed_object(row, loc, ("bind",), ("side", "x", "y", "label", "icon", "iconPosition", "shape",
+                                        "size", "width", "height", "opacity"))
+    out = dict(row)
+    if safe_text(row["bind"], loc + ".bind") not in BUTTON_BINDS:
+        raise PackError(f"{loc}.bind: unsupported key {row['bind']!r} (see docs/controls-bind.md)")
+    position = row.get("iconPosition", "only")
+    if "iconPosition" in row and ("icon" not in row or position not in ("only", "top", "bottom")):
+        raise PackError(f"{loc}.iconPosition requires an icon and must be only, top or bottom")
+    if "label" in row or "icon" not in row or position != "only":
+        label = row.get("label")
+        if not isinstance(label, str) or label.count("\n") > (0 if "icon" in row else 1):
+            raise PackError(f"{loc}.label must be a string with one line, or two for text-only buttons")
+        for line in label.split("\n"):
+            safe_text(line, loc + ".label")
+    if "side" in row:
+        if row["side"] not in BUTTON_SIDES or "x" in row or "y" in row:
+            raise PackError(f"{loc}.side must be one of {', '.join(BUTTON_SIDES)}, without x/y")
+    else:
+        for k in ("x", "y"):
+            if type(row.get(k)) not in (int, float) or not 0 <= row[k] <= 1:
+                raise PackError(f"{loc}.{k} must be between 0 and 1, or use side")
+    if "opacity" in row and (type(row["opacity"]) not in (int, float) or not 0 < row["opacity"] <= 1):
+        raise PackError(f"{loc}.opacity must be greater than 0 and at most 1")
+    shape = row.get("shape", "circle")
+    for k in ("size", "width", "height"):
+        if k in row and (type(row[k]) is not int or not 24 <= row[k] <= 160):
+            raise PackError(f"{loc}.{k} must be an integer from 24 to 160 dp")
+    if shape == "circle" and not ({"width", "height"} & row.keys()):
+        short = row.get("size", 40)
+    elif shape == "rect" and "size" not in row:
+        short = min(row.get("width", 76), row.get("height", 40))
+    else:
+        raise PackError(f"{loc}.shape: use circle with size, or rect with width/height")
+    if "icon" in row:
+        data = render_control_icon(root, row["icon"], loc + ".icon", round(short * 0.7 * 4),
+                                   stacked=position != "only")
+        digest = hashlib.sha256(data).hexdigest()
+        icons[digest] = data
+        out["icon"] = {"sha256": digest, "size": len(data)}
+    return out
+
+
+def controls_config(values, root=None, icons=None):
+    closed_object(values, "controls.json", (), (*DEFAULT_CONTROLS, "customs"))
+    for key in DEFAULT_CONTROLS:
+        if key in values and type(values[key]) is not bool:
             raise PackError(f"controls.json: {key} must be a boolean")
     # Missing controls are off. The pad and its toggle are independent.
-    return {key: values.get(key, False) for key in DEFAULT_CONTROLS}
+    config = {key: values.get(key, False) for key in DEFAULT_CONTROLS}
+    if "customs" in values:
+        rows = values["customs"]
+        if not isinstance(rows, list) or len(rows) > 32:
+            raise PackError("controls.json.customs must be an array of at most 32 buttons")
+        config["customs"] = [custom_button(row, i, root, icons) for i, row in enumerate(rows)]
+    return config
 
 
 def registry_entries(rows):
@@ -411,7 +548,7 @@ def compact_launch(config):
     return launch
 
 
-def project_config(root):
+def project_config(root, control_icons):
     """Expand the editable app definition into the internal APK manifest fields."""
     config = load_definition(root, "pack.json")
     if isinstance(config, dict) and "app" in config:
@@ -441,13 +578,14 @@ def project_config(root):
         "launch": compact_launch(config),
         "runtime": runtime,
         "registry": load_definition(root, "registry.json"),
-        "controls": controls_config(load_definition(root, "controls.json")),
+        "controls": controls_config(load_definition(root, "controls.json"), root, control_icons),
     }
 
 
 def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=None):
     directory_path(root)
-    raw = project_config(root)
+    control_icons = {}
+    raw = project_config(root, control_icons)
     app = closed_object(raw["app"], "app", ("id", "name"), ("shortName", "icon", "versionCode", "versionName"))
     if app["id"] != APP_ID:
         pack_runtime.alias_for(app["id"])
@@ -587,12 +725,12 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         else:
             pack_classic.verify(file_sha256(files[exe]), pack_classic.ORIGINAL, 'game EXE')
             files[dll] = pack_classic.modules()[1]
-    return Pack(metadata, icon, files, detected_exe_sha256)
+    return Pack(metadata, icon, files, detected_exe_sha256, control_icons, load_tips(root) if payload else [])
 
 
 def android_string(text):
     # AAPT's double-quoted literal preserves whitespace and treats @/? as text.
-    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    text = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
     return '"' + text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + '"'
 
 
@@ -651,6 +789,9 @@ def stage_pack(pack, generated):
             dest.rename(blob)
         manifest.append({"path": "/".join(parts), "sha256": sha256, "size": size})
     document = {**pack.metadata, "app": app, "files": manifest}
+    for digest, image in pack.control_icons.items():
+        (assets / "controls").mkdir(exist_ok=True)
+        (assets / "controls" / (digest + ".png")).write_bytes(image)
     if "legacyD3D7" in document.get("runtime", {}):
         if pack_classic.legacy_modules(blobs) != document["runtime"]["legacyD3D7"]:
             raise PackError("Legacy D3D7 modules changed while staging")
@@ -668,9 +809,12 @@ def stage_pack(pack, generated):
     icons.mkdir(parents=True)
     label = android_string(app["name"])
     launcher = android_string(app.get("shortName", app["name"]))
+    tips = "".join(f"        <item>{android_string(tip)}</item>\n" for tip in pack.tips)
     branding = (f'<resources>\n'
                 f'    <string name="pack_app_name" translatable="false">{label}</string>\n'
                 f'    <string name="pack_launcher_name" translatable="false">{launcher}</string>\n'
+                f'    <string-array name="pack_loading_tips" translatable="false">\n'
+                f'{tips}    </string-array>\n'
                 f'</resources>\n')
     (values / "pack_branding.xml").write_bytes(branding.encode("utf-8"))
     if pack.icon is not None:
@@ -686,6 +830,10 @@ def stage_pack(pack, generated):
 def verify_apk(apk, generated, document, runtime_hashes=None):
     pack_asset = "assets/packaged/pack.json"
     expected = {"assets/packaged/blobs/" + item["sha256"]: item for item in document["files"]}
+    for button in document.get("controls", {}).get("customs", []):
+        if "icon" in button:
+            item = button["icon"]
+            expected["assets/packaged/controls/" + item["sha256"] + ".png"] = item
     for item in document.get("runtime", {}).get("legacyD3D7", {}).values():
         expected["assets/packaged/blobs/" + item["sha256"]] = item
     for name, source in PACK_NOTICES.items():
@@ -886,7 +1034,7 @@ def init_pack(argv):
     if any(name_key(p.name) == "pack.json" for p in root.iterdir()):
         raise PackError("pack.json already exists")
     compact = args.layout == "app"
-    if compact and any(name_key(p.name) in {"registry.json", "controls.json", "game", "overlay", "c", "d"}
+    if compact and any(name_key(p.name) in {"registry.json", "controls.json", "tips.json", "game", "overlay", "c", "d"}
                        for p in root.iterdir()):
         raise PackError("app inputs already exist, refusing to replace them")
     files = {} if compact else scan_drives(root)[0]
@@ -904,6 +1052,7 @@ def init_pack(argv):
         (root / "overlay").mkdir()
         (root / "registry.json").write_text("[]\n", encoding="utf-8")
         (root / "controls.json").write_text(json.dumps(DEFAULT_CONTROLS, indent=2) + "\n", encoding="utf-8")
+        (root / "tips.json").write_text("[]\n", encoding="utf-8")
     else:
         config = {"schemaVersion": 1, "packId": pack_id,
                   "app": {"id": package, "name": name, "versionName": "1.0.0"},

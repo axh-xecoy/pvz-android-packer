@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -545,7 +546,7 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(packer.main(command), 0)
         source = project
         self.assertEqual({p.name for p in source.iterdir()},
-                         {"game", "overlay", "registry.json", "controls.json", "pack.json"})
+                         {"game", "overlay", "registry.json", "controls.json", "tips.json", "pack.json"})
         config = json.loads((project / "pack.json").read_text(encoding="utf-8"))
         self.assertEqual(set(config), {"id", "name", "version", "exe"})
         config["shortName"] = "经典 & <短名>"
@@ -580,6 +581,40 @@ class PackGameTest(unittest.TestCase):
         (project / "pack.json").unlink()
         self.assertEqual(packer.main(command), 1)
         self.assertEqual(json.loads((source / "controls.json").read_text(encoding="utf-8-sig")), controls)
+
+    def test_loading_tips_keep_duplicates_in_android_resources_only(self):
+        project = self.temp / "Tips"
+        self.assertEqual(packer.main(["init", str(project), "--app-id", "game.test"]), 0)
+        (project / "game/Game.exe").write_bytes(executable_bytes())
+        source = project / "tips.json"
+        self.assertEqual(json.loads(source.read_text()), [])
+        self.assertEqual(packer.validate_pack(project, "game.test").tips, [])
+        source.unlink()
+        self.assertEqual(packer.validate_pack(project, "game.test").tips, [])
+        tips = ["中文提示 & <图鉴>", "中文提示 & <图鉴>", '@按 "W" 100%\nD:\\Game']
+        source.write_text(json.dumps(tips, ensure_ascii=False), encoding="utf-8-sig")
+        pack = packer.validate_pack(project, "game.test")
+        self.assertEqual(pack.tips, tips)
+        generated = self.temp / "tips-stage"
+        doc = packer.stage_pack(pack, generated)
+        self.assertNotIn("tips", doc)
+        self.assertEqual([f["path"] for f in doc["files"]], ["D/PvZ/Game.exe"])
+        xml = ET.parse(generated / "res/values/pack_branding.xml")
+        items = xml.findall("string-array[@name='pack_loading_tips']/item")
+        self.assertEqual([row.text for row in items],
+                         ['"中文提示 & <图鉴>"', '"中文提示 & <图鉴>"', r'"@按 \"W\" 100%\nD:\\Game"'])
+
+    def test_loading_tips_validation_and_init_preserve_existing_file(self):
+        source = self.root / "tips.json"
+        for data in (None, {}, "tip", [" "], ["ok", 3], [True], [None], ["\u0000"]):
+            source.write_text(json.dumps(data), encoding="utf-8")
+            with self.subTest(data=data), self.assertRaisesRegex(packer.PackError, "tips.json"):
+                packer.load_tips(self.root)
+        project = self.temp / "ExistingTips"
+        project.mkdir()
+        (project / "tips.json").write_text('["saved"]')
+        self.assertEqual(packer.main(["init", str(project), "--app-id", "game.test"]), 1)
+        self.assertEqual(packer.load_tips(project), ["saved"])
 
     def test_compact_launch_command_and_target(self):
         game = self.root / "game"
@@ -753,6 +788,123 @@ class PackGameTest(unittest.TestCase):
             with self.subTest(flags=flags):
                 self.assertEqual(packer.controls_config(flags), flags)
                 self.assertEqual(packer.controls_config({k: True for k in keys if flags[k]}), flags)
+
+    def test_custom_buttons_keep_order_and_validate_events_and_geometry(self):
+        rows = [{"label": "暂停", "side": "left", "bind": "SPACE"},
+                {"label": "铲子", "side": "left", "bind": "1", "size": 54},
+                {"label": "右键", "x": 1, "y": .4, "bind": "MOUSE_RIGHT",
+                 "opacity": 0.65, "shape": "rect", "width": 72, "height": 44},
+                {"label": "下滑", "side": "right", "bind": "WHEEL_DOWN"}]
+        self.assertEqual(packer.controls_config({"customs": rows})["customs"], rows)
+        for invalid in (None, False, {}, [None], rows * 9, [{"label": "X", "bind": "1"}]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(packer.PackError, "customs"):
+                packer.controls_config({"customs": invalid})
+        for bad in ({"bind": "F25"}, {"bind": "1+2"}, {"label": ""}, {"side": "centre"},
+                    {"size": True}, {"size": -3}, {"opacity": 0}, {"opacity": 2},
+                    {"toggle": True}, {"x": 1}, {"width": 64}, {"shape": "stick"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(packer.PackError, "customs"):
+                packer.controls_config({"customs": [{**rows[0], **bad}]})
+        for bad in ({"x": True}, {"y": 1.01}, {"x": -.01}, {"size": 30}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(packer.PackError, "customs"):
+                packer.controls_config({"customs": [{**rows[2], **bad}]})
+
+    def test_custom_button_anchors_and_free_positions(self):
+        anchors = ("left-top", "right-top", "left", "right", "left-bottom", "right-bottom")
+        rows = [dict(side=side, label="X", bind="X") for side in anchors]
+        rows.insert(2, dict(x=.375, y=.25, opacity=.7, label="Y", bind="Y"))
+        self.assertEqual(packer.controls_config({"customs": rows})["customs"], rows)
+        for extra in ({"side": "bottom"}, {"side": "top-left"}, {"side": "right-top", "x": .5, "y": .5},
+                      {"x": .5}, {"y": .5}, {"side": "left-bottom", "y": 1}):
+            with self.subTest(extra=extra), self.assertRaises(packer.PackError):
+                packer.controls_config({"customs": [{"label": "X", "bind": "X", **extra}]})
+
+    def test_bind_reference_matches_packer_and_android(self):
+        root = SCRIPT.parents[1]
+        doc = (root / "docs/controls-bind.md").read_text(encoding="utf-8")
+        entries = [key for line in doc.splitlines() if line.startswith("|")
+                   for key in re.findall(r"`([A-Z0-9_]+)`", line)]
+        self.assertCountEqual(entries, packer.BUTTON_BINDS)
+        for example in re.findall(r"```json\n(.*?)\n```", doc, re.S):
+            packer.controls_config(json.loads(example))
+        src = root / "winlator/app/src/main/java/com"
+        codes = (src / "winlator/xserver/XKeycode.java").read_text(encoding="utf-8")
+        names = re.findall(r"KEY_([A-Z0-9_]+)\((\d+)\)", codes)
+        self.assertEqual(len(names), len({code for _, code in names}))
+        keyboard = {name for name, _ in names if name != "NONE" and not name.startswith("CUSTOM_")}
+        buttons = (src / "pvzhe/hybrid/CustomButtons.java").read_text(encoding="utf-8")
+        mouse = set(re.findall(r'case "((?:MOUSE|WHEEL)_[A-Z0-9_]+)"', buttons))
+        self.assertEqual(keyboard | mouse, packer.BUTTON_BINDS)
+        for key in entries:
+            row = {"label": "X", "bind": key, "side": "left-top"}
+            self.assertEqual(packer.controls_config({"customs": [row]})["customs"], [row])
+        for key in ("CUSTOM_1", "MAX", "NONE", "1+2", "f1", " SPACE", "MOUSE_X3", 1):
+            with self.subTest(key=key), self.assertRaises(packer.PackError):
+                packer.controls_config({"customs": [{"label": "X", "bind": key, "side": "left"}]})
+
+    def test_custom_button_labels_and_icon_positions(self):
+        row = {"label": "卡槽\n前置", "side": "left", "bind": "3"}
+        self.assertEqual(packer.controls_config({"customs": [row]})["customs"], [row])
+        for bad in ({"label": "一\n二\n三"}, {"label": "\n前置"}, {"label": "卡槽\n"},
+                    {"label": "不可\t制表"}, {"iconPosition": "top"},
+                    {"icon": "icons/bar.svg", "iconPosition": "bottom"},
+                    {"label": "测试", "icon": "icons/bar.svg", "iconPosition": "left"},
+                    {"label": None, "icon": "icons/bar.svg", "iconPosition": "top"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(packer.PackError, "customs"):
+                packer.controls_config({"customs": [{**row, **bad}]}, self.root, {})
+        (self.root / "icons").mkdir()
+        (self.root / "icons/bar.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 5">'
+            '<rect width="24" height="5" fill="white"/></svg>')
+        buttons = [{**row, "label": "僵尸", "icon": "icons/bar.svg", "iconPosition": pos}
+                   for pos in ("bottom", "top", "only")]
+        icons = {}
+        result = packer.controls_config({"customs": buttons}, self.root, icons)["customs"]
+        self.assertEqual([b["iconPosition"] for b in result], ["bottom", "top", "only"])
+        self.assertEqual(len(icons), 2)
+        sizes = [struct.unpack_from(">II", icons[b["icon"]["sha256"]], 16) for b in result]
+        self.assertEqual(sizes, [(112, 23), (112, 23), (112, 112)])
+
+    def test_custom_icons_are_validated_deduplicated_and_separate_from_game_data(self):
+        project = self.temp / "Buttons"
+        self.assertEqual(packer.main(["init", str(project), "--app-id", "game.test", "--exe", "Game.exe"]), 0)
+        (project / "game/Game.exe").write_bytes(executable_bytes())
+        (project / "icons").mkdir()
+        src = project / "icons/tool.svg"
+        button = {"bind": "1", "side": "left", "icon": "icons/tool.svg"}
+        config = project / "controls.json"
+        config.write_text(json.dumps({"customs": [button, {**button, "side": "right"}]}))
+        for svg in ("", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>',
+                    '<svg xmlns="http://www.w3.org/2000/svg"><image href="file:///private"/></svg>',
+                    '<!DOCTYPE svg><svg/>'):
+            src.write_text(svg)
+            with self.assertRaisesRegex(packer.PackError, "customs"):
+                packer.validate_pack(project, "game.test")
+        src.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+                       '<circle fill="white" cx="10" cy="10" r="9"/></svg>')
+        for path in ("../tool.svg", "icons/../tool.svg", "game/Game.exe", "icons/missing.svg"):
+            with self.subTest(path=path), self.assertRaisesRegex(packer.PackError, "customs"):
+                packer.controls_config({"customs": [{**button, "icon": path}]}, project, {})
+        pack = packer.validate_pack(project, "game.test")
+        self.assertEqual(len(pack.control_icons), 1)
+        self.assertEqual(list(pack.files), [("D", "PvZ", "Game.exe")])
+        out = self.temp / "stage"
+        doc = packer.stage_pack(pack, out)
+        icon = doc["controls"]["customs"][0]["icon"]
+        entry = "assets/packaged/controls/" + icon["sha256"] + ".png"
+        data = (out / entry).read_bytes()
+        self.assertEqual(struct.unpack_from(">II", data, 16), (112, 112))
+        apk = self.temp / "test.apk"
+        for corrupt in (False, True):
+            with zipfile.ZipFile(apk, "w") as archive:
+                for path in (out / "assets").rglob("*"):
+                    if path.is_file():
+                        name = path.relative_to(out).as_posix()
+                        archive.writestr(name, bytes(len(data)) if corrupt and name == entry else path.read_bytes())
+            if corrupt:
+                with self.assertRaisesRegex(packer.PackError, "bytes do not match"):
+                    packer.verify_apk(apk, out, doc)
+            else:
+                packer.verify_apk(apk, out, doc)
 
     def test_invalid_control_switches(self):
         for key in packer.DEFAULT_CONTROLS:

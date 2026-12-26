@@ -7,6 +7,7 @@ import com.winlator.core.Callback;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
+import com.winlator.xserver.Pointer;
 import com.winlator.xserver.Window;
 import com.winlator.xserver.XClient;
 import com.winlator.xserver.XResource;
@@ -30,7 +31,7 @@ public class XInputExtension extends Extension implements XResourceManager.OnRes
     public enum DeviceClass {KEY_CLASS, BUTTON_CLASS, VALUATOR_CLASS}
     public enum DeviceID {ALL_DEVICES, ALL_MASTER_DEVICES, MASTER_POINTER, MASTER_KEYBOARD}
     private static final String MASTER_POINTER_NAME = "Virtual Core Pointer";
-    private static final byte POINTER_BUTTON_COUNT = 3;
+    private static final byte POINTER_BUTTON_COUNT = Pointer.MAX_BUTTONS;
     private final List<XIEvent> events = new CopyOnWriteArrayList<>();
     private final Callback<XClient> onDestroyClientListener = (client) -> {
         for (int i = events.size()-1; i >= 0; i--) {
@@ -185,7 +186,7 @@ public class XInputExtension extends Extension implements XResourceManager.OnRes
             outputStream.writeInt(0);
             for (int i = 0; i < POINTER_BUTTON_COUNT; i++) outputStream.writeInt(0);
             int deviceClassLength = (outputStream.length() - start) / 4;
-            outputStream.writeIntAt(start + 2, deviceClassLength);
+            outputStream.writeShortAt(start + 2, (short)deviceClassLength);
 
             for (int i = 0; i < 2; i++) {
                 outputStream.writeShort((short)DeviceClass.VALUATOR_CLASS.ordinal());
