@@ -1,7 +1,8 @@
 # 02 · 启动链路与改造点
 
-> 路径均相对于仓库根 `pvzhe-for-android/`。
-> Android 工程根 = `winlator/`，模块目录 = `winlator/app/`。
+[文档索引](README.md) · [启动方式](15-packager-quickstart.md#选择启动方式) · [运行配置](compatibility.md)
+
+路径均相对于仓库根目录。Android 工程位于 `winlator/`，应用模块位于 `winlator/app/`。
 
 ## 当前打包版的启动与恢复
 

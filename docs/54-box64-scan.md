@@ -4,7 +4,7 @@
 
 ## 复现选卡结果
 
-按[打包指南](15-packager-quickstart.md)在应用配置中设置 `"preset": "pvz-classic-gles"` 和 `"box64": "scan"`。省略后一个字段会恢复内置 Box64。以下基线是[上一轮的实验版](53-box64-dispatch.md)，不能据此推算与其他预设或正式版的差距。
+按[手动选择运行配置](compatibility.md#手动选择)在应用配置中设置 `"preset": "pvz-classic-gles"` 和 `"box64": "scan"`。省略后一个字段会恢复内置 Box64。以下基线是[上一轮的实验版](53-box64-dispatch.md)，不能据此推算与其他预设或正式版的差距。
 
 | 普通 Debug APK | 浓雾第一页 FPS | 暂停 FPS | 第二页 FPS | 返回第一页 FPS | 第一页主线程 CPU 毫秒/帧 | 就绪排队毫秒/帧 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

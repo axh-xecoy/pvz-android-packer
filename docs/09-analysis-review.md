@@ -1,5 +1,7 @@
 # 09 · 交接复核：先修正证据链，再定位加载等待
 
+> 这是一份早期测试记录。`artifacts/` 下的文件只保存在当时的本地环境中，仓库未收录这些产物。[返回文档索引](README.md)
+
 时间：2026-12-03，Asia/Shanghai。范围：代码审查、上游 v0.4.4 核查、已连接设备只读取证。**未重启游戏、未修改设备环境、未部署 APK；尚未定位加载完成条件，也没有验证性能提升。**
 
 ## 1. 首先撤回的推论
@@ -34,7 +36,7 @@ PC 落在宿主 libc 只能定位当前系统调用入口，不能确定 guest �
 
 ### 2.1 实际 gladio 客户端已经是 ARM64 原生库
 
-通过 `exec-out + run-as + dd` 读取实际 ELF 头，结果见[架构记录](<../artifacts/analysis-20261203-elf.json>)：
+通过 `exec-out + run-as + dd` 读取实际 ELF 头，结果见架构记录（`artifacts/analysis-20261203-elf.json`）：
 
 | 文件角色 | ELF Class | e_machine |
 |---|---|---|
@@ -43,19 +45,19 @@ PC 落在宿主 libc 只能定位当前系统调用入口，不能确定 guest �
 | rootfs libGL.so.1.7.0 | ELF64 | 183，AArch64 |
 | box64 | ELF64 | 183，AArch64 |
 
-[进程 maps](<../artifacts/analysis-20261203-waits.txt#L817-L823>)映射的 libGL inode 为 **2349432**，与设备 `stat` 对该文件得到的 inode 一致；文件大小 435496 B。设备外部驱动覆盖文件也存在，大小相同，但本轮没有比对二者 hash，不能仅由大小宣称内容相同。
+进程 maps（`artifacts/analysis-20261203-waits.txt#L817-L823`）映射的 libGL inode 为 **2349432**，与设备 `stat` 对该文件得到的 inode 一致；文件大小 435496 B。设备外部驱动覆盖文件也存在，大小相同，但本轮没有比对二者 hash，不能仅由大小宣称内容相同。
 
 因此当前现场应按 **32 位 PE → x86-64 Wine WoW64 Unix 部分（Box64）→ ARM64 gladio 客户端 → 共享环 → ARM64 服务端**理解。具体原生桥接行为还需调用栈核实，但“gladio 客户端本体每条指令都经 x86 翻译”已与二进制证据不符。
 
 ### 2.2 新旧阶段渲染负载不相同
 
-保存的[性能日志末段](<../artifacts/analysis-20261203-perf.txt#L1165-L1173>)：swap 每周期约 13–18，服务端计时约 662–726 ms/周期，App CPU 约 125–136%。末行 15 swap / 708.4 ms，相当于约 **47.2 ms 服务端分派墙钟/次 swap**，不是旧样本中的 10–14 ms。
+保存的性能日志末段（`artifacts/analysis-20261203-perf.txt#L1165-L1173`）：swap 每周期约 13–18，服务端计时约 662–726 ms/周期，App CPU 约 125–136%。末行 15 swap / 708.4 ms，相当于约 **47.2 ms 服务端分派墙钟/次 swap**，不是旧样本中的 10–14 ms。
 
 同一末行 mapped flush 为 268.33 ms、draw 为 211.31 ms、整帧回读为 146.99 ms。本轮没有观察 GUI 确认对应场景，不能把末段命名为加载、菜单或对局；更不能混入旧场景做优化前后对照。
 
 ### 2.3 主线程高内核 CPU 重现，但零 fd select 未在本轮重现
 
-[带时间戳采样](<../artifacts/analysis-20261203-waits-timed.txt>)与[汇总](<../artifacts/analysis-20261203-waits-timed.summary.json>)：
+带时间戳采样（`artifacts/analysis-20261203-waits-timed.txt`）与汇总（`artifacts/analysis-20261203-waits-timed.summary.json`）：
 
 - begin/end 快照标记间隔约 **10.206 s**；各线程顺序读取，不是原子快照，百分比为近似值。
 - 主线程 6934：utime +218 / stime +637 ticks，约 **83.8% 单核**；schedstat 运行 +8.562 s、运行队列等待 +1.295 s。
@@ -113,4 +115,4 @@ python 'E:\Work\pvzHE\pvzhe-for-android\scripts\collect-wait-evidence.py' `
   --output 'E:\Work\pvzHE\pvzhe-for-android\artifacts\fresh-waits.txt'
 ```
 
-保留[首版原始快照](<../artifacts/analysis-20261203-waits.txt>)（uptime不可读，不用于绝对CPU占比）、[带时钟快照](<../artifacts/analysis-20261203-waits-timed.txt>)、[ELF核查](<../artifacts/analysis-20261203-elf.json>)、[Perf快照](<../artifacts/analysis-20261203-perf.txt>)和[logcat快照](<../artifacts/analysis-20261203-logcat.txt>)。本轮未改游戏/应用功能代码，未覆盖已有未提交优化。
+保留首版原始快照（`artifacts/analysis-20261203-waits.txt`）（uptime不可读，不用于绝对CPU占比）、带时钟快照（`artifacts/analysis-20261203-waits-timed.txt`）、ELF核查（`artifacts/analysis-20261203-elf.json`）、Perf快照（`artifacts/analysis-20261203-perf.txt`）和logcat快照（`artifacts/analysis-20261203-logcat.txt`）。本轮未改游戏/应用功能代码，未覆盖已有未提交优化。

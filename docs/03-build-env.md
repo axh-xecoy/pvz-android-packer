@@ -1,46 +1,60 @@
-# 03 · 构建环境
+# 构建环境
 
-## 当前打包环境
+<a name="03--构建环境"></a>
 
-克隆主仓库即可获得 Android、Gladio 和 Vortek 源码。项目根目录是唯一的 Git 工作目录，Gradle 工程位于 `winlator/`。运行时资产按原始字节检出，便于校验和复用迁移归档。
+[返回首页](../README.md) · [文档索引](README.md) · [项目配置](15-packager-quickstart.md) · [构建与发布](release.md)
 
-准备 Python 3.10+ 和 JDK 21，将 `JAVA_HOME` 指向 JDK。设置 `ANDROID_HOME` 或在 `winlator/local.properties` 中指定 `sdk.dir`。使用 SDK Manager 安装以下组件。自定义安装 ID 还需要 PATH 中的 `zstd`。
+以下命令使用 PowerShell，工作目录为仓库根目录。Android Gradle 工程位于 `winlator/`。克隆主仓库即可获得 Android、Gladio 和 Vortek 的源码，日常打包使用配套的运行时归档。
+
+<a name="当前打包环境"></a>
+
+## 准备工具
+
+| 工具 | 要求 |
+| --- | --- |
+| Python | 3.10 或更高。Pillow 负责位图图标，resvg-py 负责自定义 SVG 按钮 |
+| Java | JDK 21，`JAVA_HOME` 指向 JDK 根目录 |
+| Android SDK | 设置 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`，也可以在 `winlator/local.properties` 中设置 `sdk.dir` |
+| Android 构建组件 | Android 35、Build Tools 35.0.0、CMake 3.22.1、NDK 24.0.8215888 |
+| zstd | 自定义安装 ID 时放到 `PATH`，用于处理运行时归档 |
+
+使用 Android SDK Manager 选择以上组件，或在 `sdkmanager` 可用时执行第一条命令。
 
 ```powershell
 sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;24.0.8215888"
+python -m pip install Pillow resvg-py
 pwsh -File scripts/check-env.ps1 -CustomId
 ```
 
-只生成原安装 ID 的包可省略 `-CustomId`。打包器会在实际构建前检查同一组工具。使用仓库中的 Gradle 8.14.3 wrapper，首次构建会下载缺少的依赖。通用 APK 使用[打包指南](15-packager-quickstart.md)。原生客户端单独编译需要对应的交叉编译 sysroot 和 NDK 29.0.13846066，可用 `-CrossRoot` 和 `-Ndk` 指定位置，日常打包无需编译这两个客户端。
+也可以用 `python scripts/pack_android.py --custom-id` 检查构建工具。使用原安装 ID `com.winlator` 时可以省略 `-CustomId` 或 `--custom-id`。项目使用仓库内的 Gradle 8.14.3 Wrapper，首次构建会下载缺少的依赖。
 
-## 旧版 PvZ 构建
+## 区分环境问题和配置问题
+
+1. 环境检查失败时，先检查 `JAVA_HOME`、SDK 目录和缺少的组件。`java -version` 使用的 Java 可能与 `JAVA_HOME` 不同。
+2. 环境检查通过后，在 [app/](../app/) 准备游戏和配置，运行 `python scripts/pack-game.py --validate-only`。这一步校验文件与配置，实际构建时还会重新检查工具链。
+3. 运行 `python scripts/pack-game.py` 生成测试包。正式构建需要[配置签名](release.md#正式签名)。
+
+<a name="旧版-pvz-构建"></a>
+
+## 维护 Android 工程
+
+日常打包不需要单独编译原生客户端。要重建 Gladio 或 Vortek，另备交叉编译 sysroot 和 NDK 29.0.13846066，通过脚本的 `-CrossRoot` 和 `-Ndk` 指定位置，详见[运行时开发](runtime.md)。
+
+直接构建旧版 Android 工程适合检查宿主源码。该命令不会读取 `app/pack.json` 或打包当前游戏。
 
 ```powershell
 Set-Location winlator
 .\gradlew.bat :app:assembleDebug
-# 当前目录下的产物为 app\build\outputs\apk\debug\app-debug.apk
 ```
 
-## 实测结果（2026-12-02）
+旧工程的产物位于 `winlator/app/build/outputs/apk/debug/app-debug.apk`。
 
-环境补齐后一次编译通过：
+<a name="签名与调试"></a>
 
-```
-BUILD SUCCESSFUL in 56s
-winlator/app/build/outputs/apk/debug/app-debug.apk   150.2 MB
-package=com.winlator  versionName=11.2  targetSdk=28  arm64-v8a
-```
+调试独立游戏包时使用启动组件 `<安装ID>/com.pvzhe.hybrid.BootActivity`，为测试包设置独立安装 ID。正式发布时按[签名指南](release.md#正式签名)配置自己的证书。
 
-踩到的坑（已修复，见 `winlator/gradle.properties`）：
+<a name="实测结果2026-12-02"></a>
 
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| `compressDebugAssets` → `Java heap space` | assets 里有 62 MB 的 `rootfs.tzst`，默认 JVM 堆不够 | `org.gradle.jvmargs=-Xmx6g` |
-| `compileSdk = 35` 未测警告 | AGP 8.4.2 官方只测到 34 | `android.suppressUnsupportedCompileSdk=35`（仅警告，能编） |
+### 早期构建记录
 
-另外编译期冒出 **904 条 vortek 的 `-Wincompatible-pointer-types` 警告**，属上游代码质量问题，
-不影响产物，先不处理。
-
-## 签名与调试
-
-使用自己的签名密钥，按[打包指南](15-packager-quickstart.md)提供环境变量。请勿提交密钥和密码。要在已有稳定版的设备上调试，先用独立安装 ID 构建测试包，确认与已安装的应用不同。启动组件格式为 `<安装ID>/com.pvzhe.hybrid.BootActivity`。
+2026-12-02 的宿主 Debug 构建耗时 56 秒，产物 150.2 MB，包名 `com.winlator`，版本 11.2，`targetSdk` 为 28，目标 ABI 为 `arm64-v8a`。当时 `compressDebugAssets` 曾因 JVM 堆不足失败，已在 `winlator/gradle.properties` 中设置 `-Xmx6g`。同次构建还记录了 AGP 8.4.2 对 SDK 35 的提示和 904 条 Vortek 指针类型警告。历史体积和警告数不代表当前游戏包。
