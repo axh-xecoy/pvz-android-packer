@@ -38,6 +38,7 @@ public final class GameTextInput {
     public static void show(Activity activity, XServer server) {
         Dialog dialog = new Dialog(activity, R.style.GameInputDialog);
         dialog.setContentView(R.layout.game_text_input);
+        dialog.setCanceledOnTouchOutside(false);
         EditText input = dialog.findViewById(R.id.game_input_text);
         dialog.findViewById(R.id.game_input_cancel).setOnClickListener(v -> dialog.dismiss());
         dialog.findViewById(R.id.game_input_send).setOnClickListener(v -> {
