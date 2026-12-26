@@ -536,12 +536,16 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
                 detected_exe_sha256 = profile.sha256
                 if profile.screen_size and "screenSize" not in runtime:
                     runtime = {**runtime, "screenSize": profile.screen_size}
+                if profile.native_fullscreen and profile.screen_size and runtime.get("screenSize") == profile.screen_size:
+                    runtime = {**runtime, "nativeFullscreen": True}
                 if exe[:-1] == cwd and not any(name_key(p.name) in ("ddraw.dll", "d3dim700.dll")
                                               for p in files[exe].parent.iterdir()):
                     runtime = {"tuning": pack_classic.GLES, "box64": "scan", "presentFlipInvert": "auto", **runtime}
         if runtime.get("profile", PROFILE) != PROFILE:
             raise PackError(f"runtime.profile must be {PROFILE}")
         metadata["runtime"] = {"profile": PROFILE}
+        if runtime.get("nativeFullscreen"):
+            metadata["runtime"]["nativeFullscreen"] = True
         if "box64" in runtime:
             if runtime["box64"] not in pack_runtime.BOX64_VARIANTS or machine != 0x14c:
                 raise PackError('box64 must be "cmp" or "scan" with a 32-bit x86 executable')

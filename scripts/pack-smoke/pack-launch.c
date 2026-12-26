@@ -133,6 +133,17 @@ void WINAPI pack_entry(void) {
                 !SetEndOfFile(f) || !FlushFileBuffers(f)) fail(L"Cannot finish registry initialization:", GetLastError());
     }
     CloseHandle(f);
+    // On a desktop the size of the canvas, let the engine run its own window
+    // fit check on every launch. A saved ScreenMode=1 skips it. Keep Is3D intact.
+    WCHAR mode[2];
+    if (GetEnvironmentVariableW(L"PVZ_NATIVE_FULLSCREEN", mode, 2) == 1 && mode[0] == L'1') {
+        HKEY key;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PopCap\\PlantsVsZombies",
+                          0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+            RegDeleteValueW(key, L"ScreenMode");
+            RegCloseKey(key);
+        }
+    }
     const WCHAR *application = config;
     DWORD flags = 0;
     unsigned i = 0;

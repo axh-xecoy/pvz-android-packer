@@ -54,6 +54,7 @@ final class PackagedPayload {
     final String cwd;
     final String screenSize;
     final boolean presentFlipInvert;
+    final boolean nativeFullscreen;
     final boolean autoPresentFlip;
     final boolean classicTuning;
     final boolean optimizedClassic, glesScene, cmpBox64, legacyD3D7;
@@ -105,6 +106,7 @@ final class PackagedPayload {
         require(version >= 1 && version <= 2100000000, "非法 app.versionCode");
 
         JSONObject runtime = manifest.has("runtime") ? manifest.getJSONObject("runtime") : new JSONObject();
+        nativeFullscreen = runtime.optBoolean("nativeFullscreen", false);
         String tuning = runtime.has("tuning") ? string(runtime, "tuning") : "default";
         cmpBox64 = runtime.has("box64");
         String box64 = cmpBox64 ? string(runtime, "box64") : null;

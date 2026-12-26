@@ -88,6 +88,7 @@ public class GameProfile {
             force3DAcceleration = false;
             if (!payload.classicTuning) envVars = "WINEESYNC=1";
             if (payload.optimizedClassic) envVars += " WINEDLLOVERRIDES=ddraw=n,b";
+            if (payload.nativeFullscreen) envVars += " PVZ_NATIVE_FULLSCREEN=1";
             winComponents = Container.DEFAULT_WINCOMPONENTS;
         }
     }

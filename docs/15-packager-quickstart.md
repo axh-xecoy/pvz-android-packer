@@ -108,6 +108,7 @@ app/
 运行 `python scripts/pack-game.py --validate-only`。若输出 `Detected PvZ DirectDraw`，请查看同一行的虚拟桌面尺寸、渲染预设和 Box64 版本。
 
 - **画布尺寸**由程序中反复出现的宽高参数推断。两类证据不一致或有多个候选时沿用默认的 1080×600。遇到黑屏、裁切或识别错误，优先核对游戏的原始分辨率。手动填写的 `screenSize` 优先，例如 `"screenSize": "880x600"`。
+- **全屏与 3D 加速**分别处理。自动模式识别到经典引擎的窗口检查逻辑，且桌面尺寸与检测出的画布一致时，每次启动前会清除 Wine 容器里 `HKCU\Software\PopCap\PlantsVsZombies` 下的 `ScreenMode`。游戏会重新检查窗口能否放下，取消全屏时可看到游戏自带的 `No Windowed Mode` 提示。玩家仍可在对局中开关 3D 加速，启动器会保留 `Is3D` 选择。此功能无需修改游戏 EXE。
 - **渲染优化**要求工作目录与 EXE 同目录，且没有自带 `ddraw.dll` 或 `d3dim700.dll`。满足条件时默认启用 [Box64 scan](59-dual-scan.md) 和 [Gladio 直接渲染](48-gles-scene.md)。渲染器按本帧的 D3D7 目标尺寸投影。视口不匹配或场景不支持时，未提交的绘制交回 Wine。
 - **旧版中文字体**需要保留游戏附带的 `gdi42.dll` 和 `font/`。打包器检测到旧版 D3D7 设备创建接口后，在应用私有 Wine 容器的 `SysWOW64` 部署适配组件，游戏目录不再重复放置。换成无需适配的版本时会恢复打包器管理的 Wine 组件。无需更改系统语言或安装额外字体。
 - **已有补丁**会原样保留。游戏可能通过系统路径加载 DirectDraw，光看游戏目录里有没有 `ddraw.dll` 无法确认实际加载了哪一份。

@@ -660,9 +660,18 @@ class PackGameTest(unittest.TestCase):
         detected = validate().metadata["runtime"]
         self.assertEqual(detected["screenSize"], "880x600")
         self.assertEqual(detected["tuning"], packer.pack_classic.GLES)
+        self.assertNotIn("nativeFullscreen", detected)
+        original = exe.read_bytes() + b"\0ScreenMode\0No Windowed Mode\0"
+        exe.write_bytes(original)
+        matched = validate()
+        self.assertTrue(matched.metadata["runtime"]["nativeFullscreen"])
+        dest = self.temp / "fullscreen"
+        packer.stage_pack(matched, dest)
+        self.assertEqual((dest / "assets/packaged/blobs" / matched.detected_exe_sha256).read_bytes(), original)
         self.config.update(screenSize="800x600", box64="cmp", presentFlipInvert=False)
         self.write_config()
         other = validate().metadata["runtime"]
+        self.assertNotIn("nativeFullscreen", other)
         self.assertEqual(other["screenSize"], "800x600")
         self.assertEqual(other["tuning"], packer.pack_classic.GLES)
         self.assertEqual(other["box64"], "cmp")

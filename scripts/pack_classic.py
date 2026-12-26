@@ -22,6 +22,7 @@ MODULES = Path(__file__).resolve().parent / 'native' / 'classic' / 'prebuilt'
 class PvZProfile:
     sha256: str
     screen_size: str | None
+    native_fullscreen: bool = False
 
 
 # Independent evidence for the canvas size: x86 push height / push width,
@@ -32,7 +33,8 @@ _PUSH = struct.Struct('<xIxI')
 _STACK = struct.Struct('<3xBI3xBI')
 _DIRECTDRAW = {b'ddraw.dll', b'directdrawcreate'}
 _PVZ = {b'lawnstrings.txt', b'popcap\\plantsvszombies'}
-_MARKERS = _DIRECTDRAW | _PVZ
+_FULLSCREEN = {b'popcap\\plantsvszombies', b'screenmode\0', b'no windowed mode\0'}
+_MARKERS = _DIRECTDRAW | _PVZ | _FULLSCREEN
 
 
 def _canvas(pushes, stores):
@@ -61,7 +63,7 @@ def detect_renderer(exe: Path) -> PvZProfile | None:
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(block)
             data = tail + block
-            if not (_DIRECTDRAW <= found and _PVZ & found):
+            if not _MARKERS <= found:
                 folded = data.lower()
                 found.update(m for m in _MARKERS if m in folded)
             # Count each instruction pair only in the block where it ends.
@@ -74,7 +76,7 @@ def detect_renderer(exe: Path) -> PvZProfile | None:
                     stores[w, h] += 1
             tail = data[-overlap:]
     if _DIRECTDRAW <= found and _PVZ & found:
-        return PvZProfile(digest.hexdigest(), _canvas(pushes, stores))
+        return PvZProfile(digest.hexdigest(), _canvas(pushes, stores), _FULLSCREEN <= found)
     return None
 
 
