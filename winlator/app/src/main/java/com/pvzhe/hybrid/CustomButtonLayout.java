@@ -1,9 +1,9 @@
 package com.pvzhe.hybrid;
 
-/** Screen-space geometry, independent of Wine's desktop resolution and aspect ratio. */
+/** Screen-space geometry for the controls around the current game viewport. */
 final class CustomButtonLayout {
     final String side;
-    private final int anchor, visualInset;
+    private final int anchor, visualInset, verticalInset;
     final int width, height;
     private final float x, y;
     float left, top, scale;
@@ -13,6 +13,10 @@ final class CustomButtonLayout {
     }
 
     CustomButtonLayout(String side, float x, float y, int width, int height, int visualInset) {
+        this(side, x, y, width, height, visualInset, visualInset);
+    }
+
+    CustomButtonLayout(String side, float x, float y, int width, int height, int visualInset, int verticalInset) {
         int dash = side.indexOf('-');
         this.side = dash < 0 ? side : side.substring(0, dash);
         anchor = dash < 0 ? 0 : side.endsWith("-top") ? -1 : 1;
@@ -21,6 +25,7 @@ final class CustomButtonLayout {
         this.width = width;
         this.height = height;
         this.visualInset = visualInset;
+        this.verticalInset = verticalInset;
     }
 
     float h() {
@@ -51,7 +56,94 @@ final class CustomButtonLayout {
         return all;
     }
 
+    // One screen axis, in Android layout pixels. The bars already include
+    // any system insets, so subtract the latter before testing usable space.
+    static final class Axis {
+        final int size, start, end, firstBar, lastBar, fpsEnd, holeStart, holeEnd;
+        int lowerStart, lowerEnd;
+
+        Axis(int size, int startInset, int endInset, int firstBar, int lastBar,
+             int fpsEnd, int holeStart, int holeEnd) {
+            this.size = size;
+            start = startInset;
+            end = size - endInset;
+            this.firstBar = firstBar;
+            this.lastBar = lastBar;
+            this.fpsEnd = Math.max(start, fpsEnd);
+            this.holeStart = holeStart;
+            this.holeEnd = holeEnd;
+            lowerStart = start;
+            lowerEnd = end;
+        }
+
+        // Only the bottom row yields to the open mouse and WASD panels.
+        void reservePanels(int mouseEnd, int padStart) {
+            lowerStart = Math.max(start, mouseEnd);
+            lowerEnd = Math.max(lowerStart, Math.min(end, padStart));
+        }
+    }
+
+    // A row is worthwhile once the center of each anchored target clears
+    // the game. Requiring the entire hit area would waste typical 16:10 bars.
+    private static boolean useRows(CustomButtonLayout[] items, Axis y) {
+        int above = y.firstBar - y.start;
+        int below = y.lastBar - (y.size - y.end);
+        boolean anchored = false;
+        for (CustomButtonLayout item : items) {
+            if (item.side.isEmpty()) continue;
+            if (item.height > 2 * (item.anchor < 0 ? above : below)) return false;
+            anchored = true;
+        }
+        return anchored;
+    }
+
+    // Transpose geometry only. The column algorithm then packs a row left to
+    // right, including compression and cutout avoidance. Unqualified left/right
+    // join the lower row, leaving the top for the toolbar and FPS counter.
+    static CustomButtonLayout[] rows(CustomButtonLayout[] items) {
+        CustomButtonLayout[] rows = new CustomButtonLayout[items.length];
+        for (int i = 0; i < items.length; i++) {
+            CustomButtonLayout item = items[i];
+            String side = item.side.isEmpty() ? "" : (item.anchor < 0 ? "left" : "right")
+                    + (item.side.equals("left") ? "-top" : "-bottom");
+            rows[i] = new CustomButtonLayout(side, item.y, item.x, item.height, item.width, item.verticalInset);
+        }
+        return rows;
+    }
+
+    static void placeAdaptive(CustomButtonLayout[] items, CustomButtonLayout[] rows, Axis x, Axis y, int cap) {
+        if (!useRows(items, y)) {
+            placeInBars(items, x, y, cap);
+            return;
+        }
+        placeInBars(rows, y, x, cap);
+        for (int i = 0; i < items.length; i++) {
+            items[i].left = rows[i].top;
+            items[i].top = rows[i].left;
+            items[i].scale = rows[i].scale;
+        }
+    }
+
+    private static void placeInBars(CustomButtonLayout[] items, Axis x, Axis y, int cap) {
+        place(items, x.start, y.start, x.end, y.end, y.fpsEnd, y.lowerStart, y.lowerEnd);
+        boolean splitLeft = false, splitRight = false;
+        for (CustomButtonLayout item : items) {
+            item.alignInBar(x.size, x.firstBar, x.lastBar, cap);
+            if (x.holeStart >= x.holeEnd || y.holeStart >= y.holeEnd
+                    || !item.intersects(x.holeStart, y.holeStart, x.holeEnd, y.holeEnd)) continue;
+            if (item.side.equals("left")) splitLeft = true;
+            if (item.side.equals("right")) splitRight = true;
+        }
+        if (splitLeft) avoidCutout(items, "left", y.fpsEnd, y.end, y.holeStart, y.holeEnd);
+        if (splitRight) avoidCutout(items, "right", y.lowerStart, y.lowerEnd, y.holeStart, y.holeEnd);
+    }
+
     static void place(CustomButtonLayout[] items, int left, int top, int right, int bottom, int leftStart) {
+        place(items, left, top, right, bottom, leftStart, top, bottom);
+    }
+
+    private static void place(CustomButtonLayout[] items, int left, int top, int right, int bottom,
+                              int leftStart, int rightStart, int rightEnd) {
         for (CustomButtonLayout item : items) {
             if (!item.side.isEmpty()) continue;
             item.fit(right - left, bottom - top);
@@ -59,7 +151,7 @@ final class CustomButtonLayout {
             item.top = top + item.y * (bottom - top - item.h());
         }
         stack(items, "left", left, right, Math.max(top, leftStart), bottom);
-        stack(items, "right", left, right, top, bottom);
+        stack(items, "right", left, right, rightStart, rightEnd);
     }
 
     private static int collect(CustomButtonLayout[] items, String side, CustomButtonLayout[] column) {

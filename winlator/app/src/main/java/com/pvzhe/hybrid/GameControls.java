@@ -27,6 +27,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.List;
 
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -166,7 +167,7 @@ public final class GameControls {
     public void onWindowInsets(WindowInsets insets) {
         if (insets == null) return;
         WindowInsetsCompat window = WindowInsetsCompat.toWindowInsetsCompat(insets, root);
-        layoutColumns(window);
+        layoutButtons(window);
         Insets safe = window.getInsets(
                 WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.systemGestures()
                         | WindowInsetsCompat.Type.navigationBars());
@@ -179,20 +180,23 @@ public final class GameControls {
         updateMargins(keyboard, side, dp(8));
     }
 
-    private void layoutColumns(WindowInsetsCompat window) {
+    private void layoutButtons(WindowInsetsCompat window) {
         Insets bars = window.getInsets(WindowInsetsCompat.Type.navigationBars());
         Insets cutout = window.getInsets(WindowInsetsCompat.Type.displayCutout());
-        int edge = Math.max(dp(6), Math.max(bars.left, bars.right));
-        int top = Math.max(dp(6), Math.max(bars.top, cutout.top));
-        int bottom = Math.max(dp(6), Math.max(bars.bottom, cutout.bottom));
         Rect hole = new Rect();
         DisplayCutoutCompat display = window.getDisplayCutout();
-        if (display != null && (cutout.left > edge || cutout.right > edge)) {
-            for (Rect rect : display.getBoundingRects()) hole.union(rect);
+        if (display != null) {
+            // A camera on a long edge must not consume the entire letterbox bar.
+            // With missing or disjoint bounds fall back to the safe edge insets.
+            List<Rect> bounds = display.getBoundingRects();
+            if (bounds.size() == 1 && !bounds.get(0).isEmpty()) {
+                hole.set(bounds.get(0));
+                cutout = display.getWaterfallInsets();
+            }
         }
-        // With a known camera position use vertical clearance only. If the
-        // device supplies just insets, mirror them to keep both edges aligned.
-        if (hole.isEmpty()) edge = Math.max(edge, Math.max(cutout.left, cutout.right));
+        int edge = Math.max(Math.max(bars.left, bars.right), Math.max(cutout.left, cutout.right));
+        int top = Math.max(bars.top, cutout.top);
+        int bottom = Math.max(bars.bottom, cutout.bottom);
         buttons.setInsets(Insets.of(edge, top, edge, bottom), hole);
     }
 

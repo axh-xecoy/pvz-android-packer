@@ -149,8 +149,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     // Report only geometry changes. Effects may reset the GL viewport every frame.
     private void reportViewport() {
-        xServerView.updateViewport(surfaceWidth, fullscreen ? 0 : viewTransformation.viewOffsetX,
-                fullscreen ? surfaceWidth : viewTransformation.viewWidth);
+        xServerView.updateViewport(surfaceWidth, surfaceHeight, fullscreen ? null : viewTransformation);
     }
 
     /** 场景矩形的当前值：{x, y, width, height}，供输入层换算触点 */

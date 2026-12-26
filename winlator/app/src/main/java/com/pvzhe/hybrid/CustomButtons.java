@@ -13,6 +13,7 @@ import android.widget.FrameLayout;
 
 import androidx.core.graphics.Insets;
 
+import com.pvzhe.hybrid.CustomButtonLayout.Axis;
 import com.winlator.R;
 import com.winlator.widget.XServerView;
 import com.winlator.xserver.Pointer;
@@ -33,7 +34,7 @@ final class CustomButtons {
     private final FrameLayout root;
     private final XServerView display;
     private final List<View> tools;
-    private final CustomButtonLayout[] items;
+    private final CustomButtonLayout[] items, rowsLayout;
     private final GameKey[] keys;
     private final String[] bindings;
     private final float density;
@@ -70,7 +71,7 @@ final class CustomButtons {
                 int height = dp(Math.max(48, h + 8));
                 int dx = (width - dp(w)) / 2, dy = (height - dp(h)) / 2;
                 custom[i] = new CustomButtonLayout(row.optString("side"), (float)row.optDouble("x", 0),
-                        (float)row.optDouble("y", 0), width, height, dx);
+                        (float)row.optDouble("y", 0), width, height, dx, dy);
                 GameKey key = keys[i] = new GameKey(context, label, true, output::press, output::release);
                 key.setContentDescription(label.replace("\n", ""));
                 key.setPivotX(0);
@@ -110,6 +111,7 @@ final class CustomButtons {
             throw new IllegalArgumentException("Invalid packaged button", e);
         }
         items = CustomButtonLayout.withTools(tools.size(), size, custom);
+        rowsLayout = CustomButtonLayout.rows(items);
     }
 
     private void setStackedContent(GameKey key, BitmapDrawable icon, boolean above, int w, int h,
@@ -164,27 +166,25 @@ final class CustomButtons {
 
     // The tool buttons and all anchored keys share spacing and camera avoidance.
     void layout(View fps, View pad, View mouse, View keyboard) {
-        if (items.length == 0) return;
         int margin = dp(6);
-        int bottom = root.getHeight() - Math.max(margin, safe.bottom);
-        int top = Math.max(margin, safe.top);
-        int leftStart = visible(fps) ? Math.max(top, fps.getBottom()) : top;
-        CustomButtonLayout.place(items, Math.max(margin, safe.left), top,
-                root.getWidth() - Math.max(margin, safe.right), bottom, leftStart);
-        int leftBar = display.getLeftBarWidth(), rightBar = display.getRightBarWidth();
-        for (CustomButtonLayout item : items) {
-            item.alignInBar(root.getWidth(), leftBar, rightBar, dp(20));
+        if (visible(fps)) {
+            // Position the badge before reserving its actual bounds for the keys.
+            int left = Math.max(margin, safe.left), top = Math.max(margin, safe.top);
+            if (!cutout.isEmpty() && cutout.intersects(left, top, left + fps.getWidth(), top + fps.getHeight()))
+                top = cutout.bottom;
+            fps.offsetLeftAndRight(left - fps.getLeft());
+            fps.offsetTopAndBottom(top - fps.getTop());
         }
-        if (!cutout.isEmpty()) {
-            boolean splitLeft = false, splitRight = false;
-            for (CustomButtonLayout item : items) {
-                if (!item.intersects(cutout.left, cutout.top, cutout.right, cutout.bottom)) continue;
-                if (item.side.equals("left")) splitLeft = true;
-                if (item.side.equals("right")) splitRight = true;
-            }
-            if (splitLeft) CustomButtonLayout.avoidCutout(items, "left", leftStart, bottom, cutout.top, cutout.bottom);
-            if (splitRight) CustomButtonLayout.avoidCutout(items, "right", top, bottom, cutout.top, cutout.bottom);
-        }
+        if (items.length == 0) return;
+        Axis x = new Axis(root.getWidth(), Math.max(margin, safe.left), Math.max(margin, safe.right),
+                display.getLeftBarWidth(), display.getRightBarWidth(),
+                visible(fps) ? fps.getRight() : 0, cutout.left, cutout.right);
+        Axis y = new Axis(root.getHeight(), Math.max(margin, safe.top), Math.max(margin, safe.bottom),
+                display.getTopBarHeight(), display.getBottomBarHeight(),
+                visible(fps) ? fps.getBottom() : 0, cutout.top, cutout.bottom);
+        x.reservePanels(visible(mouse) ? mouse.getRight() + margin : 0,
+                visible(pad) ? pad.getLeft() - margin : root.getWidth());
+        CustomButtonLayout.placeAdaptive(items, rowsLayout, x, y, dp(20));
 
         for (int i = 0; i < tools.size(); i++) position(tools.get(i), items[i]);
         for (int i = 0; i < keys.length; i++) {
@@ -192,15 +192,15 @@ final class CustomButtons {
             // Free positions retain their own anchors, clearing only the tools
             // in their path, using the actual post-layout rectangles.
             if (item.side.isEmpty()) {
-                int start = visible(fps) && item.left < fps.getRight() ? leftStart : top;
+                int start = visible(fps) && item.left < fps.getRight() ? y.fpsEnd : y.start;
                 for (int j = 0; j < tools.size(); j++) {
                     CustomButtonLayout tool = items[j];
                     if (item.left + item.scale * item.width > tool.left && item.left < tool.left + tool.scale * tool.width)
                         start = Math.max(start, (int)Math.ceil(tool.top + tool.h()));
                 }
-                item.reserveTop(start, bottom);
+                item.reserveTop(start, y.end);
                 if (!cutout.isEmpty() && item.intersects(cutout.left, cutout.top, cutout.right, cutout.bottom))
-                    item.avoidFreeCutout(start, bottom, cutout.top, cutout.bottom);
+                    item.avoidFreeCutout(start, y.end, cutout.top, cutout.bottom);
             }
             GameKey key = keys[i];
             String bind = bindings[i];

@@ -1,6 +1,7 @@
 package com.pvzhe.hybrid;
 
 import com.winlator.renderer.ViewTransformation;
+import com.pvzhe.hybrid.CustomButtonLayout.Axis;
 
 public final class CustomButtonLayoutTest {
     private static void testBarSpacing() {
@@ -43,8 +44,124 @@ public final class CustomButtonLayoutTest {
         assert small.left == 30;
     }
 
+    private static void testAdaptiveLayout() {
+        // Run the same objects through viewport changes. At 2x density the
+        // 48 dp targets need 12 + 48 px of black bar to reach their centers.
+        CustomButtonLayout[] custom = new CustomButtonLayout[7];
+        for (int i = 0; i < 6; ++i) custom[i] = new CustomButtonLayout("left", 0, 0, 96, 96);
+        custom[6] = new CustomButtonLayout("", .25f, .75f, 168, 180);
+        CustomButtonLayout[] all = CustomButtonLayout.withTools(4, 96, custom);
+        CustomButtonLayout[] rows = CustomButtonLayout.rows(all);
+        ViewTransformation v = new ViewTransformation();
+        for (int[] test : new int[][]{
+                {2048, 1536, 1080, 600, 1}, {2048, 1536, 800, 600, 0},
+                {2560, 1600, 1080, 600, 1}, {2160, 1496, 1080, 600, 1},
+                {2400, 1080, 1080, 600, 0},
+                {2160, 1320, 1080, 600, 1}, {2160, 1319, 1080, 600, 0},
+                {2160, 1318, 1080, 600, 0}, {2048, 1536, 1080, 600, 1}}) {
+            int w = test[0], h = test[1];
+            v.update(w, h, test[2], test[3]);
+            Axis x = new Axis(w, 12, 12, v.viewOffsetX, w - v.viewOffsetX - v.viewWidth, 0, 0, 0);
+            Axis y = new Axis(h, 12, 12, h - v.viewOffsetY - v.viewHeight, v.viewOffsetY, 0, 0, 0);
+            CustomButtonLayout.placeAdaptive(all, rows, x, y, 40);
+            for (CustomButtonLayout item : all) assert item.scale == 1;
+            assert custom[6].left == 12 + .25f * (w - 24 - 168);
+            assert custom[6].top == 12 + .75f * (h - 24 - 180);
+            if (test[4] == 1) {
+                for (int i = 0; i < 4; ++i) {
+                    assert all[i].left == w - 12 - (4 - i) * 96;
+                    assert all[i].top == all[0].top && all[i].top + 48 <= y.firstBar;
+                }
+                for (int i = 0; i < 6; ++i) {
+                    assert custom[i].left == 12 + 96 * i;
+                    assert custom[i].top == custom[0].top && custom[i].top + 48 >= h - y.lastBar;
+                }
+                // Both edges use the same 10–20 dp visible gap. 74 dp
+                // of letterbox space centers the 40 dp ring with 17 dp gaps.
+                int visibleGap = w == 2048 ? 40 : h == 1496 ? 34 : 20;
+                assert all[0].top + 8 == visibleGap;
+                assert h - custom[0].top - 96 + 8 == visibleGap;
+            } else {
+                for (int i = 0; i < 4; ++i) assert all[i].top == 12 + 96 * i;
+                assert custom[0].top == (h - 576) / 2f;
+            }
+        }
+
+        // Four corners, FPS reserve, non-square key, camera in the toolbar.
+        CustomButtonLayout[] mixed = {
+            new CustomButtonLayout("right-top", 0, 0, 84, 48, 4, 12),
+            new CustomButtonLayout("left-top", 0, 0, 48, 48),
+            new CustomButtonLayout("left-bottom", 0, 0, 48, 48),
+            new CustomButtonLayout("right-bottom", 0, 0, 48, 48),
+            new CustomButtonLayout("right", 0, 0, 48, 48)
+        };
+        all = CustomButtonLayout.withTools(4, 48, mixed);
+        rows = CustomButtonLayout.rows(all);
+        Axis x = new Axis(800, 6, 6, 0, 0, 70, 584, 610);
+        Axis y = new Axis(600, 6, 6, 90, 90, 32, 0, 48);
+        CustomButtonLayout.placeAdaptive(all, rows, x, y, 20);
+        assert mixed[0].left == 710 && mixed[0].top == 8;
+        assert mixed[1].left == 70 && mixed[1].top == 16;
+        assert mixed[2].left == 6 && mixed[2].top == 536;
+        assert mixed[3].left == 698 && mixed[4].left == 746;
+        for (int i = 0; i < 4; i++) {
+            assert all[i].top == 16 && !all[i].intersects(584, 0, 610, 48);
+            if (i > 0) assert all[i].left >= all[i-1].left + 48;
+        }
+        x.reservePanels(216, 584);
+        CustomButtonLayout.placeAdaptive(all, rows, x, y, 20);
+        assert mixed[2].left == 216 && mixed[3].left == 488 && mixed[4].left == 536;
+        assert mixed[0].left == 710 && mixed[1].left == 70;
+        x.reservePanels(216, 320);
+        CustomButtonLayout.placeAdaptive(all, rows, x, y, 20);
+        assert mixed[2].left == 216 && mixed[3].left == 244 && mixed[4].left == 272;
+        assert mixed[2].scale == 1 && mixed[3].scale == 1 && mixed[4].scale == 1;
+        // Changing the bottom system inset reduces usable room.
+        CustomButtonLayout.placeAdaptive(all, rows, x, new Axis(600, 6, 20, 40, 40, 32, 0, 0), 20);
+        assert all[1].top == 54 && mixed[0].left == 710;
+
+        // Opposite ends of a crowded row share compression without scaling.
+        x = new Axis(300, 6, 6, 0, 0, 10, 0, 0);
+        CustomButtonLayout.placeAdaptive(all, rows, x, y, 20);
+        // The narrower leading key moves toward the widest key's center.
+        assert mixed[1].left > 10 && mixed[1].left < 28 && mixed[0].left == 210;
+        for (int i = 0; i < 4; ++i) {
+            assert all[i].scale == 1 && all[i].left >= 10 && all[i].left + 48 <= 294;
+            if (i > 0) assert all[i].left > all[i-1].left && all[i].left < all[i-1].left + 48;
+        }
+    }
+
+    private static void testTabletCutouts() {
+        // 16:10 tablet at 2x density. A 68px camera is local to its bounds,
+        // not a 68px inset across the whole 88px bar.
+        CustomButtonLayout[] custom = new CustomButtonLayout[6];
+        for (int i = 0; i < custom.length; i++)
+            custom[i] = new CustomButtonLayout("left", 0, 0, 96, 96);
+        CustomButtonLayout[] all = CustomButtonLayout.withTools(4, 96, custom);
+        CustomButtonLayout[] rows = CustomButtonLayout.rows(all);
+        for (boolean top : new boolean[]{true, false}) {
+            int t = top ? 0 : 1532;
+            for (int l = 0; l <= 2560 - 72; l += 4) {
+                Axis x = new Axis(2560, 12, 12, 0, 0, 0, l, l + 72);
+                Axis y = new Axis(1600, 12, 12, 89, 88, 0, t, t + 68);
+                CustomButtonLayout.placeAdaptive(all, rows, x, y, 40);
+                for (int i = 0; i < all.length; i++) {
+                    CustomButtonLayout key = all[i];
+                    assert key.scale == 1 && key.top == (i < 4 ? 12 : 1492);
+                    assert key.left >= 12 && key.left + 96 <= 2548;
+                    assert !key.intersects(l, t, l + 72, t + 68);
+                    if (i != 0 && i != 4) assert key.left >= all[i - 1].left + 96;
+                }
+                if (!top || l + 72 <= 2164) assert all[0].left == 2164;
+                if (top || l >= 588) assert custom[0].left == 12;
+            }
+        }
+    }
+
     public static void main(String[] args) {
         testBarSpacing();
+        testAdaptiveLayout();
+        testTabletCutouts();
         CustomButtonLayout[] keys = new CustomButtonLayout[9];
         for (int i = 0; i < 7; i++) keys[i] = new CustomButtonLayout("left", 0, 0, 48, 48);
         CustomButtonLayout rect = keys[7] = new CustomButtonLayout("", 1, 1, 84, 48);
