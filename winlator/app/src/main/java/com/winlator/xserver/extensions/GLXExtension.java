@@ -358,7 +358,7 @@ public class GLXExtension extends Extension {
             drawable.setData(null);
             Texture texture = drawable.getTexture();
             // Gladio's old fixed convention was always true before the profile inversion.
-            texture.setFlipY(autoPresentFlip ? flipY : !VortekFlipHack.invertFlipY());
+            boolean nextFlipY = autoPresentFlip ? flipY : !VortekFlipHack.invertFlipY();
             if (autoPresentFlip && com.winlator.BuildConfig.DEBUG &&
                     (lastFlipY == null || lastFlipY != flipY)) {
                 lastFlipY = flipY;
@@ -368,7 +368,7 @@ public class GLXExtension extends Extension {
             // No presentation swizzle, even if a legacy profile requested one.
             texture.setSwapRB(false);
             long upT0 = System.nanoTime();
-            texture.copyFromReadBuffer(width, height);
+            texture.copyFromReadBuffer(width, height, nextFlipY);
             com.winlator.renderer.GLRenderer.uploadNanos += System.nanoTime() - upT0;
             com.winlator.renderer.GLRenderer.uploadCount++;
             Runnable onDrawListener = drawable.getOnDrawListener();

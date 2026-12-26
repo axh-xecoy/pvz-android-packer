@@ -160,11 +160,28 @@ public class Texture {
     }
 
     public void copyFromReadBuffer(short width, short height) {
-        if (!isAllocated()) allocateTexture(width, height, null);
+        copyFromReadBuffer(width, height, flipY);
+    }
+
+    public void copyFromReadBuffer(short width, short height, boolean nextFlipY) {
+        // GLX and the compositor share textures across GL contexts. The CPU
+        // render lock can't stop a queued draw from sampling reversed rows.
+        // Keep the old name alive until a fresh ordinary texture is allocated.
+        int previous = flipY != nextFlipY && getClass() == Texture.class ? textureId : 0;
+        if (previous != 0 || !isAllocated()) allocateTexture(width, height, null);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
         GLES20.glCopyTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 0, 0, width, height, 0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
-        GLES20.glFlush();
+        if (previous != 0) {
+            GLES20.glDeleteTextures(1, new int[]{previous}, 0);
+            // Only the orientation change needs a complete first image before
+            // publishing its new flip flag. glFlush alone can expose a blank frame.
+            GLES20.glFinish();
+        }
+        else {
+            GLES20.glFlush();
+        }
+        flipY = nextFlipY;
     }
 
     public void destroy() {
