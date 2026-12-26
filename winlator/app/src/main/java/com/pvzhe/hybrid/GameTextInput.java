@@ -1,8 +1,15 @@
 package com.pvzhe.hybrid;
 
+import android.app.Activity;
+import android.app.Dialog;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.view.Window;
+import android.view.WindowManager.LayoutParams;
+import android.widget.EditText;
 
+import com.winlator.R;
 import com.winlator.xserver.XKeycode;
 import com.winlator.xserver.XServer;
 
@@ -26,6 +33,29 @@ public final class GameTextInput {
     private static final long CHAR_INTERVAL_MS = 60;
 
     private GameTextInput() {
+    }
+
+    public static void show(Activity activity, XServer server) {
+        Dialog dialog = new Dialog(activity, R.style.GameInputDialog);
+        dialog.setContentView(R.layout.game_text_input);
+        EditText input = dialog.findViewById(R.id.game_input_text);
+        dialog.findViewById(R.id.game_input_cancel).setOnClickListener(v -> dialog.dismiss());
+        dialog.findViewById(R.id.game_input_send).setOnClickListener(v -> {
+            type(server, input.getText());
+            dialog.dismiss();
+        });
+        dialog.findViewById(R.id.game_input_enter).setOnClickListener(v -> {
+            // Queue Enter after the last character, including when sending Enter alone.
+            type(server, input.getText().toString() + "\n");
+            dialog.dismiss();
+        });
+        DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+        Window window = dialog.getWindow();
+        window.setLayout(Math.min(Math.round(424 * metrics.density), Math.round(metrics.widthPixels * 0.92f)),
+                LayoutParams.WRAP_CONTENT);
+        input.requestFocus();
+        window.setSoftInputMode(LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.show();
     }
 
     public static void type(final XServer xServer, final CharSequence text) {

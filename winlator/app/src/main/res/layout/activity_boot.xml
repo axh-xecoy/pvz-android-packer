@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#101418">
+    android:background="@color/game_surface">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -25,7 +25,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="植物大战僵尸 · 杂交版"
-            android:textColor="#F2F4F6"
+            android:textColor="@color/game_text"
             android:textSize="23sp"
             android:maxLines="1"
             android:ellipsize="end"
@@ -37,7 +37,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="v3.20.1"
-            android:textColor="#8A9199"
+            android:textColor="@color/game_muted"
             android:textSize="14sp" />
 
         <ProgressBar
@@ -46,8 +46,8 @@
             android:layout_width="280dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
-            android:progressTint="#83D9CA"
-            android:indeterminateTint="#83D9CA"
+            android:progressTint="@color/game_accent"
+            android:indeterminateTint="@color/game_accent"
             android:max="100"
             android:progress="0" />
 
@@ -63,7 +63,7 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:text="正在启动…"
-                android:textColor="#C1CBD2"
+                android:textColor="@color/game_secondary"
                 android:textSize="14sp" />
 
             <TextView
@@ -73,7 +73,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
                 android:fontFamily="monospace"
-                android:textColor="#83D9CA"
+                android:textColor="@color/game_accent"
                 android:textSize="14sp"
                 android:visibility="gone" />
         </LinearLayout>

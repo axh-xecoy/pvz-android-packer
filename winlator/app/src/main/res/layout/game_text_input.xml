@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layoutDirection="ltr" android:orientation="vertical"
+    android:paddingHorizontal="8dp" android:paddingTop="6dp" android:paddingBottom="2dp"
+    android:background="@drawable/game_input_surface">
+
+    <EditText
+        android:id="@+id/game_input_text"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_weight="1" android:minHeight="52dp" android:maxLines="3"
+        android:inputType="textMultiLine" android:imeOptions="flagNoExtractUi|flagNoFullscreen"
+        android:background="@null" android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp" android:gravity="center_vertical|start"
+        android:textSize="16dp" android:textColor="@color/game_text" android:hint="输入要发送的文字…"
+        android:textColorHint="@color/game_muted" />
+
+    <View android:layout_width="match_parent" android:layout_height="1dp"
+        android:layout_marginHorizontal="12dp" android:background="#24FFFFFF" />
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button
+            android:id="@+id/game_input_cancel" style="@style/GameInputAction"
+            android:text="取消" android:textColor="@color/game_secondary" />
+        <Space android:layout_width="0dp" android:layout_height="0dp" android:layout_weight="1" />
+        <Button
+            android:id="@+id/game_input_send" style="@style/GameInputAction"
+            android:text="发送" />
+        <Button
+            android:id="@+id/game_input_enter" style="@style/GameInputAction"
+            android:textColor="@color/game_accent" android:text="发送并回车" />
+    </LinearLayout>
+</LinearLayout>

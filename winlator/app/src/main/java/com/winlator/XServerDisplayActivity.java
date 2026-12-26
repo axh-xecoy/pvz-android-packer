@@ -16,10 +16,8 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Spinner;
 
@@ -531,7 +529,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         switch (item.getItemId()) {
             case R.id.menu_item_keyboard:
                 drawerLayout.closeDrawers();
-                drawerLayout.postDelayed(this::showTextInputDialog, 250);
+                drawerLayout.postDelayed(() -> com.pvzhe.hybrid.GameTextInput.show(this, xServer), 250);
                 break;
             case R.id.menu_item_input_controls:
                 showInputControlsDialog();
@@ -834,42 +832,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         wincomponents = null;
     }
 
-    /**
-     * 文字输入入口：半透明浮动「输入法」按钮 → 弹出独立的输入面板 → 逐字注入游戏。
-     *
-     * 不把输入法直接挂到游戏窗口上，是因为一加/讯飞在被判定为「安全输入」时会给
-     * 整个窗口打码（整屏变黑）。独立面板里系统输入法工作完全正常，中文也没问题。
-     */
-    private void showTextInputDialog() {
-        final EditText input = new EditText(this);
-        input.setHint("输入要发送到游戏的文字");
-        input.setSingleLine(false);
-        input.setMinLines(1);
-        input.setMaxLines(3);
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
-        int pad = (int)(16 * getResources().getDisplayMetrics().density);
-        input.setPadding(pad, pad, pad, pad);
-
-        androidx.appcompat.app.AlertDialog dialog = new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("发送文字到游戏")
-                .setView(input)
-                .setPositiveButton("发送", (d, w) ->
-                        com.pvzhe.hybrid.GameTextInput.type(xServer, input.getText().toString()))
-                .setNeutralButton("发送并回车", (d, w) -> {
-                    com.pvzhe.hybrid.GameTextInput.type(xServer, input.getText().toString());
-                    com.pvzhe.hybrid.GameTextInput.pressEnter(xServer);
-                })
-                .setNegativeButton("取消", null)
-                .create();
-
-        dialog.setOnShowListener(d -> {
-            input.requestFocus();
-            InputMethodManager imm = (InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-        });
-        dialog.show();
-    }
-
     private void setupUI() {
         FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
         xServerView = new XServerView(this, xServer);
@@ -904,7 +866,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         rootView.addView(inputControlsView);
 
         gameControls = new com.pvzhe.hybrid.GameControls(this, rootView, xServer, touchpadView,
-                getIntent().getStringExtra("controls_json"), this::showTextInputDialog);
+                getIntent().getStringExtra("controls_json"));
 
         if (container != null && container.getHUDMode() != FrameRating.Mode.DISABLED.ordinal()) {
             frameRating = new FrameRating(this);

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="game_surface">#101418</color>
+    <color name="game_text">#F2F4F6</color>
+    <color name="game_secondary">#C1CBD2</color>
+    <color name="game_muted">#8A9199</color>
+    <color name="game_accent">#83D9CA</color>
+</resources>
