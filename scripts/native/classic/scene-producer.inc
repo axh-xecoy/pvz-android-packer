@@ -32,3 +32,13 @@ static BOOL live_attach(void)
      * No pixels are ever written to a named file. */
     return TRUE;
 }
+
+/* A software DirectDraw primary may still involve GPU draws inside Wine.
+ * Publish only the dimensions of a known software presentation. */
+void scene_present(struct ddraw_surface *surface)
+{
+    uint32_t canvas = list_empty(&surface->ddraw->d3ddevice_list)
+            ? scene_canvas_id(surface->surface_desc.dwWidth, surface->surface_desc.dwHeight) : 0;
+    if (!mailbox && (!canvas || !live_attach())) return;
+    __atomic_store_n(&mailbox->software_canvas, canvas, __ATOMIC_RELEASE);
+}

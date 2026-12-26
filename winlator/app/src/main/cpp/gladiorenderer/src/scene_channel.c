@@ -121,6 +121,25 @@ void scene_destroy(EGLContext context)
     pthread_mutex_unlock(&channel_lock);
 }
 
+bool scene_take_software_present(unsigned width, unsigned height)
+{
+    uint32_t expected = scene_canvas_id(width, height);
+    if (!expected || !__atomic_load_n(&scene_active, __ATOMIC_ACQUIRE)) return false;
+    /* Consume once, never carry a software hint into a later D3D swap.
+     * The lock protects the mapping lifetime while Wine owns the writer. */
+    pthread_mutex_lock(&channel_lock);
+    bool software = slot && __atomic_load_n(&slot->software_canvas, __ATOMIC_ACQUIRE) == expected
+            && __atomic_compare_exchange_n(&slot->software_canvas, &expected, 0, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+#ifdef PVZ_SCENE_STATS
+    static bool previous;
+    if (previous != software) STAT("software=%d canvas=%ux%u", software, width, height);
+    previous = software;
+#endif
+    pthread_mutex_unlock(&channel_lock);
+    return software;
+}
+
 static void process_marker(const unsigned char *data, int size)
 {
     int32_t expected = PUBLISHED;

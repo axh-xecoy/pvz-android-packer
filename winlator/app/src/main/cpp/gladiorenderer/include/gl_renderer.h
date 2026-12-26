@@ -12,6 +12,7 @@
 #include "gl_buffer.h"
 #include "gl_client_state.h"
 #include "gl_query.h"
+#include "present_orientation.h"
 
 #define MODEL_VIEW_MATRIX_INDEX 0
 #define PROJECTION_MATRIX_INDEX 1
@@ -155,9 +156,7 @@ typedef struct GLRenderer {
     uint64_t queriesStartTime;
     uint32_t frameCount;
     // Per GLX renderer, independent of optional performance counters.
-    bool frameDrewGeometry;
-    bool frameBlittedColor;
-    bool lastFrameGeometry;
+    PresentOrientation presentation;
 
     PixelReadCache* pixelReadCache;
 } GLRenderer;

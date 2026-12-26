@@ -62,6 +62,8 @@ def strip(name, text):
     } fade;""")
         text = text[:text.index("extern BOOL capture_requested;")] + text[text.index("void live_close(void);"):]
         text = text.replace("void capture_flip(void);", "")
+        text = once("void live_close(void);",
+                    "void live_close(void);\nvoid scene_present(struct ddraw_surface *surface);")
     if name == "atlas.inc":
         start = text.index("void sprite_barrier(")
         text = text[:start] + """void sprite_barrier(void)
@@ -72,6 +74,8 @@ def strip(name, text):
 
 """ + text[text.index("void sprite_flush(void)"):].replace("else ++lab.errors;", "else batching_disabled = TRUE;")
     if name == "surface.c":
+        text = once("    if (!read && TRACE_ON(fps))",
+                    "    if (!read) scene_present(surface);\n    if (!read && TRACE_ON(fps))")
         text = re.sub(r"(?m)^ +if \(.*?\) (?:live_reference|capture_flip)\(.*?\);$", "", text)
     if name == "device.c":
         text = once('#include "atlas.inc"', '#include "atlas.inc"\n#include "scene-fade.inc"')

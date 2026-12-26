@@ -262,7 +262,13 @@ void gd_handle_glBlitFramebuffer(GLContext* context) {
     GLbitfield mask = ArrayBuffer_getInt(&context->inputBuffer);
     GLenum filter = ArrayBuffer_getInt(&context->inputBuffer);
 
-    if (mask & GL_COLOR_BUFFER_BIT) currentRenderer->frameBlittedColor = true;
+    if (mask & GL_COLOR_BUFFER_BIT) {
+        const GLuint *bindings = currentRenderer->clientState.framebuffer;
+        recordColorBlit(&currentRenderer->presentation, bindings[indexOfGLTarget(GL_READ_FRAMEBUFFER)],
+                bindings[indexOfGLTarget(GL_DRAW_FRAMEBUFFER)], currentRenderer->displayBuffer,
+                currentRenderer->displaySize[0], currentRenderer->displaySize[1],
+                srcY0, srcY1, dstX0, dstY0, dstX1, dstY1);
+    }
     glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
 }
 

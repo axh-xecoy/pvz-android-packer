@@ -1,8 +1,36 @@
 /* Android offscreen regression. No game, Wine, window or texture captures. */
 #include <assert.h>
 #include "scene_channel.c"
+#include "present_orientation.h"
 
 static uint32_t width, height;
+
+static void test_orientation(void)
+{
+    PresentOrientation frame = {0};
+    /* Observed on Adreno 619: the same inverted display blit was read from
+     * its destination on a new context and from its source after warm-up. */
+    const unsigned reads[] = {54, 54, 54, 55, 55, 54, 55};
+    for (unsigned i = 0; i < sizeof(reads) / sizeof(*reads); ++i) {
+        recordColorBlit(&frame, 55, 54, 54, 1080, 600, 0, 600, 0, 600, 1080, 0);
+        assert(presentFlipY(&frame, reads[i], true) == (reads[i] == 54));
+        assert(presentFlipY(&frame, reads[i], false) == (reads[i] == 54));
+    }
+    recordColorBlit(&frame, 7, 8, 8, 800, 600, 600, 0, 0, 0, 800, 600);
+    assert(presentFlipY(&frame, 8, false));
+    assert(!presentFlipY(&frame, 8, true)); /* no stale inversion */
+    recordColorBlit(&frame, 7, 8, 8, 800, 600, 0, 600, 0, 600, 800, 0);
+    recordColorBlit(&frame, 7, 8, 8, 800, 600, 0, 600, 0, 0, 800, 600);
+    assert(!presentFlipY(&frame, 8, true));
+    recordColorBlit(&frame, 7, 8, 8, 800, 600, 0, 600, 0, 600, 400, 0);
+    assert(!presentFlipY(&frame, 8, true));
+    recordColorBlit(&frame, 7, 8, 9, 800, 600, 0, 600, 0, 600, 800, 0);
+    assert(!presentFlipY(&frame, 8, false));
+    frame.drewGeometry = true;
+    assert(presentFlipY(&frame, 7, false));
+    frame.drewGeometry = true;
+    assert(!presentFlipY(&frame, 7, true));
+}
 
 static uint64_t connect_slot(void)
 {
@@ -132,6 +160,7 @@ static void check_frame(int cold)
 
 int main(void)
 {
+    test_orientation();
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     assert(eglInitialize(d,NULL,NULL));
     EGLint config[] = {EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,
@@ -142,9 +171,18 @@ int main(void)
     EGLint size[] = {EGL_WIDTH,1280,EGL_HEIGHT,768,EGL_NONE}, ver[] = {EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
     EGLSurface surface = eglCreatePbufferSurface(d,fmt,size);
     uint64_t first = connect_slot();
+    slot->software_canvas = scene_canvas_id(1080, 600);
     uint64_t second = connect_slot();
     finish_channel(first);
     assert(slot);
+    assert(!scene_take_software_present(1080, 600));
+    slot->software_canvas = scene_canvas_id(800, 600);
+    assert(!scene_take_software_present(1080, 600));
+    assert(scene_take_software_present(800, 600));
+    assert(!scene_take_software_present(800, 600));
+    slot->software_canvas = scene_canvas_id(1080, 600);
+    slot->software_canvas = 0; /* Direct3D resumed before the next swap */
+    assert(!scene_take_software_present(1080, 600));
     for (int pass=0; pass<2; ++pass) {
         EGLContext ctx = eglCreateContext(d,fmt,EGL_NO_CONTEXT,ver);
         assert(eglMakeCurrent(d,surface,surface,ctx));
@@ -199,6 +237,7 @@ int main(void)
     }
     finish_channel(second);
     assert(!slot && !scene_active);
+    assert(!scene_take_software_present(800, 600));
     eglDestroySurface(d,surface);
     eglTerminate(d);
     puts("OK: dynamic canvases, viewport mismatch, invalid size, cancellation, ordered alpha/additive runs, rejection, GL state, two contexts");

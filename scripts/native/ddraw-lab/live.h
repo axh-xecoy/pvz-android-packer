@@ -14,7 +14,10 @@ struct live_slot {
     uint32_t magic, reset, seq, skipped, error, ref, used, length;
     struct live_entry entries[MAX_TEXTURES+1];
     unsigned char commands[LIVE_FRAME_BYTES];
-    unsigned char bgra[1080*600*4];
+    union {
+        unsigned char bgra[1080*600*4]; /* diagnostic protocol only */
+        uint32_t software_canvas;       /* production protocol only */
+    };
     unsigned char updates[LIVE_TEXTURE_BYTES];
 };
 _Static_assert(sizeof(struct live_slot) == 36 + 8*(MAX_TEXTURES+1) + LIVE_FRAME_BYTES +
