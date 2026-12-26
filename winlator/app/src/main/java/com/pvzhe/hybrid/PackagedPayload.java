@@ -61,6 +61,7 @@ final class PackagedPayload {
     private final Entry cmpBinary;
     private final Entry[] legacyModules;
     final String controlsJson;
+    final JSONArray exports;
     private final String manifestSha256;
     private final List<Entry> files;
     private final List<Entry> initialFiles = new ArrayList<>();
@@ -128,6 +129,7 @@ final class PackagedPayload {
         classicTuning = optimizedClassic || "pvz-classic".equals(tuning);
         require(classicTuning || "default".equals(tuning), "非法 runtime.tuning");
         controlsJson = manifest.has("controls") ? manifest.getJSONObject("controls").toString() : null;
+        exports = manifest.has("exports") ? manifest.getJSONArray("exports") : new JSONArray();
         require(!runtime.has("profile") || "wined3d-gladio".equals(string(runtime, "profile")),
                 "不支持的 runtime.profile");
         Object flip = runtime.opt("presentFlipInvert");
@@ -349,6 +351,9 @@ final class PackagedPayload {
             install(context.getAssets(), entry, target, null, kind != 0);
             paths.remember(target);
         }
+        // Both launch paths pass here. Recreate missing directories on every
+        // launch, independently of the one-time overlay and registry defaults.
+        ensureCExports(paths, c);
         JSONObject installed = payloadLayout ? null :
                 deployDrives(context, paths, c, d, update, previousFiles, progress);
         File workDir = paths.resolve(c, d, cwd, false, cwd.startsWith("C/"));
@@ -375,8 +380,9 @@ final class PackagedPayload {
         }
         File configFile = paths.child(windows, "pack-launch.dat");
         require(type(configFile) == 0 || type(configFile) == OsConstants.S_IFREG, "启动配置路径无效");
-        byte[] launchConfig = update.launchData(exeDos(), cwdDos(), command, registry, configFile);
-        require(exeDos().length() < 4096 && cwdDos().length() < 4096, "Windows 启动路径过长");
+        String targetExe = exports.length() == 0 ? exeDos() : "?" + exeDos();
+        require(targetExe.length() < 4096 && cwdDos().length() < 4096, "Windows 启动路径过长");
+        byte[] launchConfig = update.launchData(targetExe, cwdDos(), command, registry, configFile);
         try (InputStream config = new java.io.ByteArrayInputStream(launchConfig)) {
             writeRuntimeFile(configFile, config);
         }
@@ -457,7 +463,7 @@ final class PackagedPayload {
         return installed;
     }
 
-    private void stageGame(AssetManager assets, File stage, Provisioner.Progress progress) throws IOException {
+    void stageGame(AssetManager assets, File stage, Provisioner.Progress progress) throws IOException {
         Paths paths = new Paths();
         int count = 0, lastPercent = 90;
         for (Entry entry : files) {
@@ -473,6 +479,34 @@ final class PackagedPayload {
 
     File hostExe(File container, File d) { return hostPath(container, d, exe); }
     File hostCwd(File container, File d) { return hostPath(container, d, cwd); }
+
+    private List<File> entryPoints(File driveD) {
+        List<File> paths = new ArrayList<>();
+        paths.add(hostExe(null, driveD));
+        String launcher = command.replaceFirst("^\\.\\\\", "").replace("\"", "").replace('\\', '/');
+        if (launcher.matches("(?i)[^:/]+[.](exe|bat|cmd)")) paths.add(new File(hostCwd(null, driveD), launcher));
+        return paths;
+    }
+
+    void checkGameFiles(File driveD, File current, File staged) throws IOException {
+        for (File entry : entryPoints(driveD)) {
+            if (!entry.toPath().startsWith(current.toPath())) continue;
+            String relative = current.toPath().relativize(entry.toPath()).toString();
+            File target = new Paths().resolve(null, staged, "D/" + relative, true, true);
+            require(type(target) == OsConstants.S_IFREG, "无法移除游戏主程序或启动器");
+            if (entry.equals(hostExe(null, driveD))) require(target.equals(new File(staged, relative)), "无法修改主程序名称");
+        }
+    }
+
+    void checkMove(File driveD, List<File> entries) throws IOException {
+        for (File required : entryPoints(driveD)) {
+            String path = fold(required.getPath());
+            for (File item : entries) {
+                String source = fold(item.getPath());
+                require(!path.equals(source) && !path.startsWith(source + "/"), "无法移动游戏主程序或启动器");
+            }
+        }
+    }
 
     private static File hostPath(File container, File d, String path) {
         File root = path.charAt(0) == 'C' ? new File(container, ".wine/drive_c") : d;
@@ -571,7 +605,51 @@ final class PackagedPayload {
 
     static { System.loadLibrary("winlator"); }
 
-    private static void publish(File source, File target, boolean exchange) throws IOException {
+    private File exportDriveC(Context context, int containerId, Paths paths) throws IOException {
+        File files = context.getFilesDir().getCanonicalFile();
+        File container = new File(files, "rootfs/home/" + RootFS.USER + "-" + containerId);
+        File wine = paths.directory(checkedContainerRoot(context, container, containerId), ".wine", false);
+        return paths.directory(wine, "drive_c", false);
+    }
+
+    // Android may resume a task by recreating its top activity without BootActivity.
+    void ensureCExports(Context context, int containerId) throws IOException, JSONException {
+        Paths paths = new Paths();
+        ensureCExports(paths, exportDriveC(context, containerId, paths));
+    }
+
+    private void ensureCExports(Paths paths, File c) throws IOException, JSONException {
+        for (int i = 0; i < exports.length(); i++) {
+            String path = string(exports.getJSONObject(i), "path");
+            if (path.startsWith("C/")) ensureExportDirectory(paths, c, path);
+        }
+    }
+
+    File exportRoot(Context context, int containerId, int index) throws IOException, JSONException {
+        Paths paths = new Paths();
+        String path = string(exports.getJSONObject(index), "path");
+        File c = exportDriveC(context, containerId, paths);
+        if (path.startsWith("C/")) return ensureExportDirectory(paths, c, path);
+        File files = context.getFilesDir().getCanonicalFile();
+        File pack = paths.directory(paths.directory(files, ASSET_DIR, false), packId, false);
+        return ensureExportDirectory(paths, paths.directory(pack, "D", false), path);
+    }
+
+    private File ensureExportDirectory(Paths paths, File dir, String path) throws IOException {
+        String key = fold(path);
+        require(payloadLayout && ((path.startsWith("C/") && !key.equals("c/windows") && !key.startsWith("c/windows/"))
+                || (path.startsWith("D/") && (key.equals(fold(cwd)) || key.startsWith(fold(cwd) + "/")))),
+                "未开放此目录");
+        for (String part : path.substring(2).split("/", -1)) {
+            validateComponent(part);
+            String match = paths.names(dir).get(fold(part));
+            require(match == null || !match.isEmpty(), "目录存在重名");
+            dir = paths.directory(dir, match == null ? part : match, true);
+        }
+        return dir;
+    }
+
+    static void publish(File source, File target, boolean exchange) throws IOException {
         int error = renameAtomic(utf8Path(source), utf8Path(target), exchange);
         if (error != 0) throw new IOException("无法安装载荷: " + target, new ErrnoException("renameat2", error));
     }

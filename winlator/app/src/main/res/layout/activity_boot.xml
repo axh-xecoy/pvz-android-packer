@@ -95,17 +95,46 @@
 
     </LinearLayout>
 
-    <TextView
+    <LinearLayout
         android:id="@+id/boot_credit"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:layout_marginTop="16dp"
-        android:layout_marginEnd="22dp"
-        android:text="@string/packaged_author_credit"
-        android:includeFontPadding="false"
-        android:letterSpacing="0.04"
-        android:textColor="#819295"
-        android:textSize="11sp"
-        android:visibility="gone" />
+        android:layout_marginEnd="18dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+        <LinearLayout
+            android:id="@+id/boot_exports"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/boot_manage"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:background="@null"
+                android:text="文件管理"
+                android:textColor="@color/boot_manage_text"
+                android:textSize="12sp" />
+            <View
+                android:layout_width="1dp"
+                android:layout_height="12dp"
+                android:layout_marginEnd="14dp"
+                android:background="#506B858A" />
+        </LinearLayout>
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:gravity="center"
+            android:text="@string/packaged_author_credit"
+            android:includeFontPadding="false"
+            android:letterSpacing="0.04"
+            android:textColor="#819295"
+            android:textSize="11sp" />
+    </LinearLayout>
 </FrameLayout>

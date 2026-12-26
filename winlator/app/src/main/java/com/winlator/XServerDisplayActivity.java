@@ -116,6 +116,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private boolean packagedSession;
     private boolean waitingForWindow;
     private com.pvzhe.hybrid.GameStartup startup;
+    private com.pvzhe.hybrid.LaunchChoice launchChoice;
     private boolean resumed;
     private volatile boolean closing;
     private PreloaderDialog preloaderDialog;
@@ -379,7 +380,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
         });
 
-        setupUI();
+        setupUI(savedInstanceState);
         measureGameWindowLater();
         if (container != null) {
             com.pvzhe.hybrid.Probe.setRegistryFile(new File(container.getRootDir(), ".wine/user.reg"));
@@ -402,6 +403,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     changeWineAudioDriver();
                 }
                 if (closing) return;
+                if (launchChoice != null && launchChoice.filesSelected()) {
+                    runOnUiThread(this::finishGuest);
+                    return;
+                }
                 logTime("step: setupXEnvironment");
                 setupXEnvironment();
                 logTime("step: setupXEnvironment done");
@@ -495,6 +500,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         if (!packagedSession) ForegroundService.setPipMode(isInPictureInPictureMode);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (launchChoice != null) launchChoice.save(state);
     }
 
     @Override
@@ -604,6 +615,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         return preferences;
     }
 
+    private void finishGuest() {
+        if (closing || isFinishing() || isDestroyed()) return;
+        if (launchChoice != null && launchChoice.filesSelected()) {
+            closing = true;
+            cancelStartupTimeout();
+            launchChoice.open(container.id);
+        } else exit();
+    }
+
     private void exit() {
         if (closing || isFinishing()) return;
         closing = true;
@@ -706,7 +726,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         logTime("GLES scene unavailable, using Wine atlas");
     }
 
-    private void setupXEnvironment() {
+    private void setupXEnvironment() throws java.io.IOException {
         String rootPath = rootFS.getRootDir().getPath();
         envVars.put("MESA_DEBUG", "silent");
         envVars.put("MESA_NO_ERROR", "1");
@@ -783,10 +803,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             environment.addComponent(new VirGLRendererComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.VIRGL_SERVER_PATH)));
         }
 
+        if (launchChoice != null) {
+            String gate = launchChoice.prepare(rootFS.getTmpDir());
+            if (gate != null) envVars.put("PVZ_LAUNCH_GATE", gate);
+        }
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
             logTime("guest launcher exited status=" + status);
-            runOnUiThread(this::exit);
+            runOnUiThread(this::finishGuest);
         });
         environment.addComponent(guestProgramLauncherComponent);
 
@@ -832,7 +856,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         wincomponents = null;
     }
 
-    private void setupUI() {
+    private void setupUI(Bundle state) {
         FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
         xServerView = new XServerView(this, xServer);
         final GLRenderer renderer = xServerView.getRenderer();
@@ -886,7 +910,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
         if (packagedSession) {
             startup = new com.pvzhe.hybrid.GameStartup(this, rootView, xServerView,
-                    this::cancelStartupTimeout, this::onStartupComplete);
+                    this::cancelStartupTimeout, this::onStartupComplete, state);
+            launchChoice = startup.choice;
         }
         AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
     }

@@ -1,6 +1,6 @@
 # 应用数据导出与恢复计划
 
-对应 [Issue #3](https://github.com/axh-xecoy/pvz-android-packer/issues/3)。目前仅讨论设计，打包器尚未实现此字段。启动与进场性能优先。
+> 早期方案存档，对应 [Issue #3](https://github.com/axh-xecoy/pvz-android-packer/issues/3)。当前版本已采用应用内文件管理。配置请以[开放目录与文件管理](exports.md)为准，下方的字符串数组草案不适用于现行打包器。
 
 ## 打包作者声明范围
 

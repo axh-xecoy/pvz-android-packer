@@ -548,6 +548,35 @@ def compact_launch(config):
     return launch
 
 
+def export_directories(values, cwd):
+    """Keep display order even though the internal manifest sorts object keys."""
+    if not isinstance(values, list) or len(values) > 32:
+        raise PackError("exports must be an array of at most 32 named directories")
+    game = tuple(map(name_key, cwd))
+    result, names, paths = [], set(), []
+    for i, entry in enumerate(values):
+        closed_object(entry, f"exports[{i}]", ("name", "path"), ("info",))
+        label, value = entry["name"], entry["path"]
+        if safe_text(label, "exports") != label.strip() or len(label) > 32 or name_key(label) in names:
+            raise PackError(f"invalid or duplicate exports label: {label!r}")
+        names.add(name_key(label))
+        path = safe_text(value, f"exports.{label}").replace("\\", "/")
+        if not re.match("^[CcDd]:/.", path):
+            raise PackError(f"exports.{label} requires a directory below C:/ or D:/")
+        parts = (path[0].upper(), *relative_parts(path[3:].removesuffix("/"), f"exports.{label}"))
+        key = tuple(map(name_key, parts))
+        if (key[:2] == ("c", "windows") or (key[0] == "d" and key[:len(game)] != game)
+                or len(parts) > 65 or any(key[:len(p)] == p or p[:len(key)] == key for p in paths)):
+            raise PackError(f"exports.{label}: system, overlapping or out-of-game directory")
+        paths.append(key)
+        directory = {"name": label, "path": "/".join(parts)}
+        info = entry.get("info", "")
+        if not isinstance(info, str) or info.strip():
+            directory["info"] = safe_text(info, f"exports[{i}].info").strip()
+        result.append(directory)
+    return result
+
+
 def project_config(root, control_icons):
     """Expand the editable app definition into the internal APK manifest fields."""
     config = load_definition(root, "pack.json")
@@ -558,7 +587,7 @@ def project_config(root, control_icons):
         return config
 
     closed_object(config, "pack.json", ("id", "name", "exe"),
-                  ("exec", "shortName", "packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert"))
+                  ("exec", "shortName", "packId", "version", "versionCode", "icon", "cwd", "preset", "box64", "screenSize", "presentFlipInvert", "exports"))
     package = safe_text(config["id"], "id")
     app = {key: config[key] for key in ("id", "name", "shortName", "icon", "versionCode") if key in config}
     if "version" in config:
@@ -579,6 +608,7 @@ def project_config(root, control_icons):
         "runtime": runtime,
         "registry": load_definition(root, "registry.json"),
         "controls": controls_config(load_definition(root, "controls.json"), root, control_icons),
+        "exports": config.get("exports", []),
     }
 
 
@@ -662,6 +692,13 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
     if mount is not None:
         metadata["layout"] = "payload"
         metadata["controls"] = raw["controls"]
+        exports = export_directories(raw["exports"], cwd)
+        for entry in exports:
+            path = tuple(map(name_key, entry["path"].split("/")))
+            if any(path[:i] in file_index for i in range(2, len(path) + 1)):
+                raise PackError(f"exports must point to directories: {entry['path']}")
+        if exports:
+            metadata["exports"] = exports
     if overlays:
         metadata["overlays"] = ["/".join(parts) for parts in sorted(overlays)]
     detected_exe_sha256 = None
@@ -810,11 +847,13 @@ def stage_pack(pack, generated):
     label = android_string(app["name"])
     launcher = android_string(app.get("shortName", app["name"]))
     tips = "".join(f"        <item>{android_string(tip)}</item>\n" for tip in pack.tips)
+    has_exports = "true" if document.get("exports") else "false"
     branding = (f'<resources>\n'
                 f'    <string name="pack_app_name" translatable="false">{label}</string>\n'
                 f'    <string name="pack_launcher_name" translatable="false">{launcher}</string>\n'
                 f'    <string-array name="pack_loading_tips" translatable="false">\n'
                 f'{tips}    </string-array>\n'
+                f'    <bool name="pack_has_exports">{has_exports}</bool>\n'
                 f'</resources>\n')
     (values / "pack_branding.xml").write_bytes(branding.encode("utf-8"))
     if pack.icon is not None:

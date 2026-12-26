@@ -24,7 +24,7 @@ import java.util.Random;
 
 /**
  * 唯一入口：显示品牌页 → 自动部署 → 直接进游戏。
- * 用户全程看不到容器列表、设置页、文件管理器。
+ * 部署完成前已选择目录时直接进入文件管理，不创建 Wine 会话。
  */
 public class BootActivity extends Activity implements Provisioner.Progress {
 
@@ -44,10 +44,15 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     private String loadingTip;
     private boolean started;
     private boolean packaged;
+    private LaunchChoice choice;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction())) {
+            finish();
+            return;
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         setContentView(R.layout.activity_boot);
@@ -66,6 +71,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
             }
             bindBrand(this, root, loadingTip);
             startupProgress = new StartupProgress(root);
+            choice = new LaunchChoice(this, root, savedInstanceState);
         }
         if (packaged || !requestStoragePermission()) start();
     }
@@ -74,6 +80,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString(EXTRA_LOADING_TIP, loadingTip);
+        if (choice != null) choice.save(state);
     }
 
     static void bindBrand(Activity activity, View screen, String loadingTip) {
@@ -143,7 +150,12 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         }
         int rapidCount = now - lastLaunchAt < RAPID_WINDOW_MS ? prefs.getInt(KEY_RAPID_COUNT, 0) + 1 : 0;
 
-        if (rapidCount >= MAX_RAPID_LAUNCHES) {
+        if (rapidCount >= MAX_RAPID_LAUNCHES && (choice == null || !choice.filesSelected())) {
+            if (choice != null) choice.onSelection = () -> {
+                statusView.setOnClickListener(null);
+                progressView.setVisibility(View.VISIBLE);
+                start();
+            };
             showCrashLoop(rapidCount);
             return;
         }
@@ -155,6 +167,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         launchState.apply();
 
         started = true;
+        if (choice != null) choice.onSelection = null;
         if (loadingTip != null) findViewById(R.id.boot_tip).setVisibility(View.VISIBLE);
         if (packaged) startupProgress.prepare(0);
 
@@ -193,7 +206,8 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     @Override
     public void onProgress(String message, int percent) {
         ui.post(() -> {
-            if (packaged && percent >= 100) statusView.setText(R.string.packaged_game_loading);
+            if (choice != null && choice.filesSelected()) choice.showSelection();
+            else if (packaged && percent >= 100) statusView.setText(R.string.packaged_game_loading);
             else statusView.setText(message);
             if (packaged) startupProgress.prepare(percent);
             else {
@@ -204,6 +218,14 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     }
 
     private void launch(Provisioner.Result result, GameProfile profile) {
+        if (isFinishing() || isDestroyed()) return;
+        if (choice != null) {
+            if (choice.filesSelected()) {
+                choice.open(result.containerId);
+                return;
+            }
+            choice.close();
+        }
         Intent intent = new Intent(this, XServerDisplayActivity.class);
         // Android can recreate the display activity directly after killing a
         // background process. The original intent survives, static fields do not.

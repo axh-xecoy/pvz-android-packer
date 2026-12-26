@@ -1,0 +1,10 @@
+<resources>
+    <color name="export_highlight">#1F83D9CA</color>
+    <style name="ExportDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/game_accent</item>
+        <item name="android:colorControlHighlight">@color/export_highlight</item>
+        <item name="android:colorBackground">#1A2026</item>
+        <item name="android:colorButtonNormal">#1A2026</item>
+        <item name="android:textColorPrimary">@color/game_text</item>
+    </style>
+</resources>

@@ -11,6 +11,7 @@
 | 添加随机提示、用重复条目提高命中率 | [加载小贴士](15-packager-quickstart.md#加载小贴士) |
 | 编辑 `controls.json`、布置按钮、制作 SVG 图标 | [控件指南](controls.md) · [键盘和鼠标映射表](controls-bind.md) |
 | 预置存档、覆盖 C 盘、设置注册表 | [首次初始化与版本更新](initialization.md) |
+| 设置加载页的文件管理入口，允许玩家导入、导出和恢复文件 | [开放目录与文件管理](exports.md) |
 | 构建 Debug 或 Release、配置签名、递增编号、找到 APK | [构建与发布](release.md) |
 | 排查黑屏、缺字、全屏和 3D 问题 | [兼容性与运行配置](compatibility.md) |
 | 处理网页跳转、确认游戏窗口和退出时机 | [启动与恢复](02-boot-flow.md#当前打包版的启动与恢复) · [手机浏览器](02-boot-flow.md#从游戏打开网页) |
@@ -31,7 +32,8 @@
 | 窗口与兼容性 | [启动链路](02-boot-flow.md) · [兼容性笔记](05-compatibility-notes.md) · [画面适配与输入](06-display-and-input.md) |
 | 早期性能排查 | [分层量测](07-performance.md) · [交接简报](08-handoff-brief.md) · [证据复核](09-analysis-review.md) · [修复记录](10-fix-log.md) |
 | 阶段交接 | [12 月 3 日交接](11-handoff-20261203-2211.md) · [后续修复](12-fix-20261203-2300.md) |
-| 后续方案 | [数据导出与恢复计划](68-exports-plan.md) · [重负载优化路线](70-heavy-scene-roadmap.md) |
+| 后续方案 | [早期独立管理器设想](68-exports-plan.md) · [重负载优化路线](70-heavy-scene-roadmap.md) |
+| 启动扩展设想 | [游戏启动前运行修改器（实验性，未启用）](prestart-experiment.md) |
 
 ### 浓雾选卡与 DirectDraw
 

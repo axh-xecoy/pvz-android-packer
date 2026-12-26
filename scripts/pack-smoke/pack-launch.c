@@ -112,6 +112,29 @@ static void wait_for_game(const WCHAR *target) {
     }
 }
 
+/* Android owns the final choice. A fresh empty file per session prevents a
+ * stale permission from launching another game after a process restart. */
+static void await_launch(void) {
+    WCHAR path[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"PVZ_LAUNCH_GATE", path, MAX_PATH);
+    if (!n || n >= MAX_PATH) ExitProcess(2);
+    HANDLE gate = CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    if (gate == INVALID_HANDLE_VALUE) ExitProcess(2);
+    if (!WriteFile(gate, "?", 1, &n, NULL) || n != 1) ExitProcess(2);
+    for (unsigned i = 0; i < 6000; i++) {
+        char choice;
+        if (!ReadFile(gate, &choice, 1, &n, NULL)) ExitProcess(2);
+        if (n == 1) {
+            CloseHandle(gate);
+            if (choice == 'G') return;
+            ExitProcess(choice == 'F' ? 0 : 2);
+        }
+        Sleep(10);
+    }
+    ExitProcess(2);
+}
+
 void WINAPI pack_entry(void) {
     HANDLE f = CreateFileW(L"C:\\windows\\pack-launch.dat", GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
     if (f == INVALID_HANDLE_VALUE) fail(L"Cannot open pack launch data:", GetLastError());
@@ -144,7 +167,13 @@ void WINAPI pack_entry(void) {
             RegCloseKey(key);
         }
     }
-    const WCHAR *application = config;
+    /* '?' is forbidden in a DOS filename. A missing channel must fail closed. */
+    const WCHAR *target = config;
+    if (*target == '?') {
+        ++target;
+        await_launch();
+    }
+    const WCHAR *application = target;
     DWORD flags = 0;
     unsigned i = 0;
     if (*exec) {
@@ -155,7 +184,7 @@ void WINAPI pack_entry(void) {
         for (const WCHAR *p = exec; *p; ++p) command[i++] = *p;
     } else {
         command[i++] = L'"';
-        for (unsigned j = 0; j < end; ++j) command[i++] = config[j];
+        for (const WCHAR *p = target; *p; ++p) command[i++] = *p;
     }
     command[i++] = L'"';
     command[i] = 0;
@@ -169,6 +198,6 @@ void WINAPI pack_entry(void) {
     DWORD status = 1;
     GetExitCodeProcess(process.hProcess, &status);
     CloseHandle(process.hProcess);
-    if (*exec) wait_for_game(config);
+    if (*exec) wait_for_game(target);
     ExitProcess(status);
 }

@@ -616,6 +616,45 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(packer.main(["init", str(project), "--app-id", "game.test"]), 1)
         self.assertEqual(packer.load_tips(project), ["saved"])
 
+    def test_export_folders(self):
+        project = self.temp / "WithFolders"
+        self.assertEqual(packer.main(["init", str(project), "--app-id", "game.test", "--exe", "Game.exe"]), 0)
+        config = json.loads((project / "pack.json").read_text(encoding="utf-8"))
+        (project / "game/Game.exe").write_bytes(executable_bytes())
+        (project / "overlay/file.dat").write_bytes(b"data")
+        def check(exports):
+            config["exports"] = exports
+            (project / "pack.json").write_text(json.dumps(config), encoding="utf-8")
+            return packer.validate_pack(project, "game.test")
+        for tag, pack in [("omitted", packer.validate_pack(project, "game.test")), ("empty", check([]))]:
+            output = self.temp / tag
+            self.assertNotIn("exports", packer.stage_pack(pack, output))
+            xml = ET.parse(output / "res/values/pack_branding.xml")
+            self.assertEqual(xml.find("bool[@name='pack_has_exports']").text, "false")
+        output = self.temp / "exports"
+        doc = packer.stage_pack(check([{"name": "存档", "path": r"c:\Game (Mod)\data", "info": "备份存档"},
+                                       {"name": "Game", "path": "D:/PvZ/", "info": "升级会重置"},
+                                       {"name": "其他", "path": "C:/Game (Mod)/other/nested"},
+                                       {"name": "空提示", "path": "C:/empty", "info": ""}]), output)
+        self.assertEqual(doc["exports"], [{"name": "存档", "path": "C/Game (Mod)/data", "info": "备份存档"},
+                                          {"name": "Game", "path": "D/PvZ", "info": "升级会重置"},
+                                          {"name": "其他", "path": "C/Game (Mod)/other/nested"},
+                                          {"name": "空提示", "path": "C/empty"}])
+        xml = ET.parse(output / "res/values/pack_branding.xml")
+        self.assertEqual(xml.find("bool[@name='pack_has_exports']").text, "true")
+        for info in (False, 0, None, [], {}, "one\ntwo"):
+            with self.subTest(info=info), self.assertRaises(packer.PackError):
+                check([{"name": "文件", "path": "C:/files", "info": info}])
+        for bad in [None, {}, ["C:/x"], [{"name": "test"}], [{"name": "", "path": "D:/PvZ"}],
+                    [{"name": "a", "path": "C:/X"}, {"name": "b", "path": "c:/x/Y"}],
+                    [{"name": "X", "path": "C:/A"}, {"name": "x", "path": "C:/B"}]]:
+            with self.subTest(bad=bad), self.assertRaises(packer.PackError):
+                check(bad)
+        for value in ["C:/", "C:/windows", "C:/WINDOWS/system32", "D:/PvZ2", "D:/PvZ/../x",
+                      "D:/PvZ/GAME.EXE", "C:/file.dat/test", "C://x", "C:/a/*", "Z:/tmp", "../file"]:
+            with self.subTest(path=value), self.assertRaises(packer.PackError):
+                check([{"name": "files", "path": value}])
+
     def test_compact_launch_command_and_target(self):
         game = self.root / "game"
         game.mkdir()

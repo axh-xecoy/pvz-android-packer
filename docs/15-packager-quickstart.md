@@ -59,6 +59,7 @@ python scripts/pack-game.py 'D:\my-game'
 | `version` | SemVer 版本号。通过 `--version 1.2.3` 传入时可省略 |
 | `exe` | 实际游戏的 EXE 文件名，用来匹配窗口、识别运行配置和提取图标。只填文件名 |
 | `exec`（可选） | Windows 启动命令。省略时运行 `exe`，填写时仅执行这条命令 |
+| `exports`（可选） | [文件管理](exports.md)的开放目录列表。省略或填写 `[]` 时隐藏入口 |
 
 ### 图标和高级字段
 

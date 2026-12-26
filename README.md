@@ -51,6 +51,7 @@ python scripts/pack-game.py
 | <a name="在加载页显示小贴士"></a>在加载页随机显示一句提示，调整出现概率 | [tips.json](docs/15-packager-quickstart.md#加载小贴士) |
 | <a name="3-选择屏幕控件"></a><a name="自定义游戏快捷键"></a>设置键盘、鼠标、输入法、WASD 或自定义按钮 | [controls.json 完整指南](docs/controls.md) · [键鼠映射表](docs/controls-bind.md) |
 | 预置存档、覆盖 C 盘文件、写入注册表 | [首次初始化与升级](docs/initialization.md) |
+| 在加载页开放文件管理，让玩家导入、导出存档或游戏资源 | [配置 `exports`](docs/exports.md) |
 | 设置版本号、签名、生成 Release APK | [构建与发布](docs/release.md) |
 | 排查黑屏、中文缺字、画面裁切或 3D 方向 | [兼容性与运行配置](docs/compatibility.md) |
 | <a name="在手机浏览器中打开网页"></a>从游戏调用手机浏览器打开网页 | [网页跳转](docs/02-boot-flow.md#从游戏打开网页) |
