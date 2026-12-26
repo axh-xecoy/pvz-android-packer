@@ -18,6 +18,7 @@ import com.winlator.math.Mathf;
 import com.winlator.math.XForm;
 import com.winlator.renderer.material.CursorMaterial;
 import com.winlator.renderer.material.ScreenMaterial;
+import com.winlator.renderer.material.ShaderMaterial;
 import com.winlator.renderer.material.WindowMaterial;
 import com.winlator.widget.XServerView;
 import com.winlator.xserver.Cursor;
@@ -334,15 +335,23 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
             XForm.multiply(tmpXForm1, tmpXForm1, tmpXForm2);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture.getTextureId());
             windowMaterial.setUniformInt(windowMaterial.uniforms.texture, 0);
             windowMaterial.setUniformFloat(windowMaterial.uniforms.noAlpha, !transparent ? 1.0f : 0.0f);
             windowMaterial.setUniformBool(windowMaterial.uniforms.swapRB, texture.isSwapRB());
             windowMaterial.setUniformFloatArray(windowMaterial.uniforms.xform, tmpXForm1);
-            windowMaterial.setUniformBool(windowMaterial.uniforms.flipY, texture.isFlipY());
+            drawWindowTexture(texture, windowMaterial, windowMaterial.uniforms.flipY);
+        }
+    }
 
+    private void drawWindowTexture(Texture texture, ShaderMaterial material, ShaderMaterial.Uniform flipY) {
+        // XComposite can share a texture between drawables with different locks.
+        synchronized (texture) {
+            texture.beginSampling();
+            material.setUniformBool(flipY, texture.isFlipY());
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture.getTextureId());
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+            texture.endSampling();
         }
     }
 
@@ -562,14 +571,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
                 ScreenMaterial material = new ScreenMaterial();
                 material.use();
-                material.setUniformBool(material.uniforms.flipY, texture.isFlipY());
                 quadVertices.bind(material.programId);
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture.getTextureId());
                 material.setUniformInt(material.uniforms.screenTexture, 0);
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+                drawWindowTexture(texture, material, material.uniforms.flipY);
                 quadVertices.disable();
 
                 int[] colors = getPixelsARGB(0, 0, framebufferSize[0], framebufferSize[1], false);

@@ -364,11 +364,11 @@ public class GLXExtension extends Extension {
                 lastFlipY = flipY;
                 android.util.Log.d("PackPresent", "drawable=" + drawableId + " flipY=" + flipY);
             }
-            // copyFromReadBuffer copies logical RGBA from the GL framebuffer.
+            // GLX copies logical RGBA from the GL framebuffer.
             // No presentation swizzle, even if a legacy profile requested one.
             texture.setSwapRB(false);
             long upT0 = System.nanoTime();
-            texture.copyFromReadBuffer(width, height, nextFlipY);
+            texture.publishGlxFrame(width, height, nextFlipY);
             com.winlator.renderer.GLRenderer.uploadNanos += System.nanoTime() - upT0;
             com.winlator.renderer.GLRenderer.uploadCount++;
             Runnable onDrawListener = drawable.getOnDrawListener();
