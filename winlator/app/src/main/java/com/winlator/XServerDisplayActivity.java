@@ -149,7 +149,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private void onStartupComplete() {
         if (closing || startup == null) return;
         logTime("show game surface");
-        com.pvzhe.hybrid.BootActivity.onGameWindowReady(this);
         closeStartupUi();
     }
 

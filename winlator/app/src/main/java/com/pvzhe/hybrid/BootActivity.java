@@ -3,7 +3,6 @@ package com.pvzhe.hybrid;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -31,11 +30,6 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     private static final String PREFS = "pvzhe";
     static final String EXTRA_LOADING_TIP = "loading_tip";
     private static final String KEY_ATTEMPT = "attempt";
-    private static final String KEY_LAST_LAUNCH_AT = "last_launch_at";
-    private static final String KEY_RAPID_COUNT = "rapid_count";
-    private static final String KEY_PACK_APK_UPDATE = "pack_apk_update";
-    private static final long RAPID_WINDOW_MS = 90_000L;
-    private static final int MAX_RAPID_LAUNCHES = 3;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView statusView;
@@ -112,11 +106,6 @@ public class BootActivity extends Activity implements Provisioner.Progress {
         }
     }
 
-    public static void onGameWindowReady(Activity activity) {
-        activity.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .remove(KEY_LAST_LAUNCH_AT).remove(KEY_RAPID_COUNT).apply();
-    }
-
     private boolean requestStoragePermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -135,43 +124,11 @@ public class BootActivity extends Activity implements Provisioner.Progress {
 
     private void start() {
         if (started) return;
-
-        // 崩溃循环闸门：如果短时间内被反复拉起（进程崩溃后系统会重建 Activity），
-        // 就不许再自动进游戏，停在提示页等用户点。否则用户看到的就是「反复退出重进」。
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        long now = System.currentTimeMillis();
-        long lastLaunchAt = prefs.getLong(KEY_LAST_LAUNCH_AT, 0);
-        long updateTime = 0;
-        if (packaged) {
-            try {
-                updateTime = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
-            } catch (PackageManager.NameNotFoundException ignored) {}
-            if (updateTime != 0 && updateTime != prefs.getLong(KEY_PACK_APK_UPDATE, 0)) lastLaunchAt = 0;
-        }
-        int rapidCount = now - lastLaunchAt < RAPID_WINDOW_MS ? prefs.getInt(KEY_RAPID_COUNT, 0) + 1 : 0;
-
-        if (rapidCount >= MAX_RAPID_LAUNCHES && (choice == null || !choice.filesSelected())) {
-            if (choice != null) choice.onSelection = () -> {
-                statusView.setOnClickListener(null);
-                progressView.setVisibility(View.VISIBLE);
-                start();
-            };
-            showCrashLoop(rapidCount);
-            return;
-        }
-
-        SharedPreferences.Editor launchState = prefs.edit()
-                .putLong(KEY_LAST_LAUNCH_AT, now)
-                .putInt(KEY_RAPID_COUNT, rapidCount);
-        if (updateTime != 0) launchState.putLong(KEY_PACK_APK_UPDATE, updateTime);
-        launchState.apply();
-
         started = true;
-        if (choice != null) choice.onSelection = null;
         if (loadingTip != null) findViewById(R.id.boot_tip).setVisibility(View.VISIBLE);
         if (packaged) startupProgress.prepare(0);
 
-        final int attempt = prefs.getInt(KEY_ATTEMPT, 0);
+        final int attempt = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_ATTEMPT, 0);
 
         new Thread(() -> {
             try {
@@ -182,25 +139,6 @@ public class BootActivity extends Activity implements Provisioner.Progress {
                 ui.post(() -> fail(t));
             }
         }, "pvzhe-boot").start();
-    }
-
-    /** 连续 N 次快速失败后停手，给出可读的原因而不是继续崩 */
-    private void showCrashLoop(int count) {
-        findViewById(R.id.boot_tip).setVisibility(View.GONE);
-        if (progressView != null) progressView.setVisibility(View.INVISIBLE);
-        statusView.setText("游戏连续启动失败 " + count + " 次，已停止自动重试\n"
-                + (packaged ? "可以点这里再试一次" : "可以点这里再试一次；如果仍然失败，把 /sdcard/PvZHE/probe.txt 发出来"));
-        statusView.setOnClickListener(v -> {
-            statusView.setOnClickListener(null);
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putInt(KEY_RAPID_COUNT, 0)
-                    .putLong(KEY_LAST_LAUNCH_AT, 0)
-                    .apply();
-            if (progressView != null) progressView.setVisibility(View.VISIBLE);
-            statusView.setText("正在重试…");
-            started = false;
-            start();
-        });
     }
 
     @Override

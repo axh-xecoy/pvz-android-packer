@@ -28,7 +28,6 @@ public final class LaunchChoice {
     private FileObserver observer;
     private boolean closed;
     private volatile boolean selected;
-    Runnable onSelection;
 
     LaunchChoice(Activity activity, View root, Bundle state) {
         this.activity = activity;
@@ -58,7 +57,6 @@ public final class LaunchChoice {
         selected = true;
         buttons.setVisibility(View.GONE);
         showSelection();
-        if (onSelection != null) onSelection.run();
     }
 
     void showSelection() {
@@ -67,7 +65,6 @@ public final class LaunchChoice {
 
     public void open(int containerId) {
         close();
-        BootActivity.onGameWindowReady(activity);
         Intent intent = new Intent(activity, ExportActivity.class);
         intent.putExtra("container_id", containerId);
         intent.putExtra("apk", activity.getApplicationInfo().sourceDir);
