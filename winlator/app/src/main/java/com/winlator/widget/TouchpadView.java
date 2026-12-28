@@ -53,9 +53,12 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         mouse = new MouseGesture(32 * getResources().getDisplayMetrics().density) {
             private final float[] point = new float[2];
 
-            @Override protected void moveTo(float x, float y) {
+            @Override protected boolean moveTo(float x, float y) {
                 XForm.transformPoint(xform, x, y, point);
-                xServer.injectPointerMove((int)point[0], (int)point[1]);
+                int px = (int)point[0], py = (int)point[1];
+                boolean changed = xServer.pointer.getX() != px || xServer.pointer.getY() != py;
+                xServer.injectPointerMove(px, py);
+                return changed;
             }
 
             @Override protected void schedule(Runnable action, int delayMs) {

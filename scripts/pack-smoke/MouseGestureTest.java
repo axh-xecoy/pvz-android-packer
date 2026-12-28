@@ -8,7 +8,11 @@ public final class MouseGestureTest extends MouseGesture {
     private Runnable pending;
 
     private MouseGestureTest() { super(32); }
-    protected void moveTo(float x, float y) { events.append((int)x).append(',').append((int)y).append(' '); }
+    private boolean repositioned = true;
+    protected boolean moveTo(float x, float y) {
+        events.append((int)x).append(',').append((int)y).append(' ');
+        return repositioned;
+    }
     protected boolean pressLeft() {
         if (available) events.append("press ");
         return available;
@@ -84,8 +88,22 @@ public final class MouseGestureTest extends MouseGesture {
         m.up(2, 11, 12);
         m.expect("11,12");
         m.step("press");
-        m.step("");
         m.step("release");
+        assert m.pending == null;
+
+        // Repeating a tap on the same page arrow needs only the press interval.
+        m.repositioned = false;
+        m.down(2, 11, 12);
+        m.up(2, 11, 12);
+        m.expect("11,12 press");
+        m.step("release");
+        assert m.pending == null;
+        m.down(2, 11, 12);
+        m.up(2, 50, 62);
+        m.expect("11,12 press");
+        m.step("50,62");
+        m.step("release");
+        m.repositioned = true;
 
         m.down(1, 100, 200);
         m.expect("100,200");

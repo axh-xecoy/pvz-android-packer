@@ -27,7 +27,8 @@ public abstract class MouseGesture {
         this.step = step;
     }
 
-    protected abstract void moveTo(float x, float y);
+    /** Position the pointer and report whether its game coordinates changed. */
+    protected abstract boolean moveTo(float x, float y);
     protected abstract boolean pressLeft();
     protected abstract void releaseLeft();
     protected abstract void scroll(boolean up);
@@ -44,14 +45,15 @@ public abstract class MouseGesture {
     void down(int id, float x, float y) {
         cancel();
         finger = id;
-        moveTo(x, y);
+        boolean repositioned = moveTo(x, y);
         wheelY = y;
         if (mode == Mode.DEFAULT) {
             latestX = x;
             latestY = y;
             moved = false;
             drag = Drag.AIMING;
-            schedule(advance, AIM_MS);
+            if (repositioned) schedule(advance, AIM_MS);
+            else advanceDrag();
         }
     }
 
@@ -106,6 +108,12 @@ public abstract class MouseGesture {
     }
 
     private void drop() {
+        // No endpoint to wait for on a stationary tap. GRAB_MS has already
+        // elapsed, so even games polling the left button can see the press.
+        if (!moved) {
+            cancel();
+            return;
+        }
         drag = Drag.DROPPING;
         schedule(advance, DROP_MS);
     }
