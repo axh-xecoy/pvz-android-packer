@@ -1,0 +1,114 @@
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -28,6 +28,76 @@
+ int isSimpleWrapper(wrapper_t fun);
+ int isRetX87Wrapper(wrapper_t fun);
+ 
++#if STEP >= 2
++// Read only adjacent, already decoded instructions in the same block.
++static int pvz_followed_by(dynarec_arm_t* dyn, int n, uint8_t opcode)
++{
++    if (n + 1 >= dyn->size) return 0;
++    const instruction_x64_t* a = &dyn->insts[n].x64;
++    const instruction_x64_t* b = &dyn->insts[n + 1].x64;
++    return a->size == 2 && b->size == 2 && b->addr == a->addr + 2
++        && *(const uint8_t*)b->addr == opcode;
++}
++
++static int pvz_scan(dynarec_arm_t* dyn, int n)
++{
++    if (n < 2 || !pvz_followed_by(dyn, n, 0x75)) return 0;
++    const instruction_x64_t* load = &dyn->insts[n - 2].x64;
++    const instruction_x64_t* add = &dyn->insts[n - 1].x64;
++    if (load->size != 2 || add->size != 3 || load->addr + 2 != add->addr
++        || add->addr + 3 != dyn->insts[n].x64.addr || dyn->insts[n + 1].x64.jmp_insts != n - 2) return 0;
++    const uint8_t* p = (const uint8_t*)load->addr;
++    return p[0] == 0x8a && p[1] == 0x08 && p[2] == 0x83 && p[3] == 0xc0 && p[4] == 1;
++}
++
++// Keep flag discovery on the original path. Only specialize register operands
++// in i386 mode once liveness is known. No memory access is combined or moved.
++static int byte_self_zero(dynarec_arm_t* dyn, int ninst, rex_t rex, uint8_t nextop)
++{
++    if (!rex.is32bits || rex.rex || !MODREG || (nextop & 7) != ((nextop >> 3) & 7)
++            || dyn->insts[ninst].x64.gen_flags != X_ZF) return 0;
++    // OR r8,r8 leaves the register unchanged. TEST also has no writeback.
++    // A 32-bit logical mask rotated by 24 selects bits 8..15 (AH..BH).
++    uint8_t wback, wb2;
++    CALCEB();
++    SET_DFNONE();
++    TSTw_mask(wback, wb2 ? 24 : 0, 7);
++    IFNATIVE(NF_EQ) {} else {
++        CSETw(x4, cEQ);
++        BFIw(xFlags, x4, F_ZF, 1);
++    }
++    return 1;
++}
++
++// Both operands are zero extended. Equality and unsigned borrow agree at
++// 8 and 32 bits. Signed, parity, auxiliary and deferred flags fall back.
++static int pvz_cmp(dynarec_arm_t* dyn, int ninst, uint8_t op)
++{
++    const unsigned flags = dyn->insts[ninst].x64.gen_flags;
++    if (!flags || (flags & ~(X_CF | X_ZF))) return 0;
++    if (!pvz_followed_by(dyn, ninst,
++            (op == 0xe7 || op == 0xc7) ? 0x72 : (op == 0xe3 || op == 0xc3) ? 0x77 : 0x75)) return 0;
++    if (op != 0xe7 && op != 0xc7 && op != 0xe3 && op != 0xc3 && op != 0xe0) return 0;
++    SET_DFNONE();
++    CMPSw_REG(x1, x2);
++    IFX(X_ZF) {
++        IFNATIVE(NF_EQ) {} else {
++            CSETw(x4, cEQ);
++            BFIw(xFlags, x4, F_ZF, 1);
++        }
++    }
++    IFX(X_CF) {
++        IFNATIVE(NF_CF) {
++            GEN_INVERTED_CARRY();
++        } else {
++            CSETw(x4, cCC);
++            BFIw(xFlags, x4, F_CF, 1);
++        }
++    }
++    return 1;
++}
++#endif
++
+ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst, rex_t rex, int* ok, int* need_epilog)
+ {
+     uint8_t nextop, opcode;
+@@ -177,6 +247,13 @@
+             INST_NAME("OR Gb, Eb");
+             SETFLAGS(X_ALL, SF_SET_PENDING);
+             nextop = F8;
++#if STEP >= 2
++            if (rex.is32bits && ((nextop == 0xc0 && pvz_followed_by(dyn, ninst, 0x74))
++                || (nextop == 0xe4 && pvz_followed_by(dyn, ninst, 0x8a)
++                    && *(const uint8_t*)(dyn->insts[ninst + 1].x64.addr + 1) == 0x07
++                    && pvz_followed_by(dyn, ninst + 1, 0x74)))
++                && byte_self_zero(dyn, ninst, rex, nextop)) break;
++#endif
+             UFLAG_IF {
+                 GETEB(x2, 0);
+                 GETGB(x1);
+@@ -728,6 +805,9 @@
+             nextop = F8;
+             GETEB(x2, 0);
+             GETGB(x1);
++#if STEP >= 2
++            if (rex.is32bits && !rex.rex && MODREG && pvz_cmp(dyn, ninst, nextop)) break;
++#endif
+             emit_cmp8(dyn, ninst, x1, x2, x3, x4, x5);
+             break;
+         case 0x3B:
+@@ -1701,6 +1781,10 @@
+             INST_NAME("TEST Eb, Gb");
+             SETFLAGS(X_ALL, SF_SET_PENDING);
+             nextop=F8;
++#if STEP >= 2
++            if (rex.is32bits && nextop == 0xc9 && pvz_scan(dyn, ninst)
++                && byte_self_zero(dyn, ninst, rex, nextop)) break;
++#endif
+             GETEB(x1, 0);
+             GETGB(x2);
+             emit_test8(dyn, ninst, x1, x2, x3, x4, x5);

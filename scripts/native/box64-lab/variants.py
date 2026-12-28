@@ -19,6 +19,8 @@ LANDING_BUILDS = ('small-pair', 'small-landing', 'pair-no-sep')
 MEM_BUILDS = ('small-pair', 'small-mem', 'small-trace')
 NONZERO = (0, 3, 13, 66, 280, 557, 559)
 SIGNAL_BUILDS = ('box64', 'small-base', 'off-base', 'off-cmp', 'small-cmp')
+LEAF_BUILDS = ('small-hoist8', 'small-leaf32', 'small-leaf32-byte')
+STRING_BUILDS = ('small-hoist8', 'small-pvzbytes')
 LIBS = ('ld-linux-aarch64.so.1', 'libc.so.6', 'libm.so.6', 'libresolv.so.2')
 TESTS = ('flags', 'g16', 'g16384')
 PREFIX = ENV + ' BOX64_DYNAREC_SEP=1 ./ld-linux-aarch64.so.1 --library-path .'
@@ -99,11 +101,39 @@ def parse_calls(text):
     return rows
 
 
+def parse_strings(text):
+    rows = {}
+    for line in text.splitlines():
+        if not line.startswith('sample,'):
+            continue
+        mode, rep, count, checksum, cpu, wall = map(int, line.split(',')[1:])
+        length = (0, 7, 32, 127)[mode % 4]
+        repeats = (131072, 32768, 65536)[mode // 4] if 0 <= mode < 12 else 0
+        expected = length + 1 if mode < 4 else 2 if mode < 8 else 1
+        if (not repeats or not 0 <= rep < 6 or (mode, rep) in rows or count != repeats
+                or checksum != count * expected or min(cpu, wall) <= 0):
+            raise ValueError('Invalid string comparison sample')
+        rows[mode, rep] = (count, checksum, cpu, wall)
+    if len(rows) != 72:
+        raise ValueError('Incomplete string comparison')
+    return rows
+
+
 def collect(serial, out, runtime, dest, rounds, signal_pair=False, loop=False, cluster=False, zero_run=False,
-            pair=False, early=False, mem=False, landing=False, scalar_landing=False, stream=None):
-    if sum((loop, signal_pair, cluster, zero_run, pair, early, mem, landing, scalar_landing, bool(stream))) > 1:
+            pair=False, early=False, mem=False, landing=False, scalar_landing=False, stream=None,
+            leaf32=False, pvzbytes=False):
+    if sum((loop, signal_pair, cluster, zero_run, pair, early, mem, landing, scalar_landing,
+            bool(stream), leaf32, pvzbytes)) > 1:
         raise ValueError('Select one experiment')
-    if stream:
+    if pvzbytes:
+        builds = STRING_BUILDS
+        checks = ('flags', 'byte-test')
+        workloads = ('strings',)
+    elif leaf32:
+        builds = LEAF_BUILDS
+        checks = ('flags', 'byte-test', 'leaf-test')
+        workloads = TESTS[1:]
+    elif stream:
         if stream not in ('hoist8', 'exact8'):
             raise ValueError('Unknown scan profile')
         builds = ('small-landing', 'small-' + stream)
@@ -162,12 +192,16 @@ def collect(serial, out, runtime, dest, rounds, signal_pair=False, loop=False, c
         for cycle in range(rounds):
             # Rotate who runs first and alternate the two target layouts.
             order = builds[cycle % len(builds):] + builds[:cycle % len(builds)]
+            if leaf32 and cycle // len(builds) % 2:
+                order = order[::-1]
             for test in (workloads if cycle % 2 == 0 else workloads[::-1]):
                 for name in order:
                     if time.monotonic() - start > 215:
                         raise TimeoutError('Device time budget exceeded')
                     output = guest(name, test)
-                    if test == 'calls':
+                    if test == 'strings':
+                        data, rss = parse_strings(output), ''
+                    elif test == 'calls':
                         data, rss = parse_calls(output), ''
                     elif test == 'sparse':
                         data, rss = parse_sparse(output), ''
@@ -194,6 +228,8 @@ if __name__ == '__main__':
     parser.add_argument('--out', type=Path, default=Path('tmp/bx'))
     parser.add_argument('--runtime', type=Path, default=Path('tmp/boxbench'))
     parser.add_argument('--rounds', type=int, default=5)
+    parser.add_argument('--leaf32', action='store_true', help='Compare both i386 dispatch layouts and the byte combination.')
+    parser.add_argument('--pvzbytes', action='store_true', help='Check i386 string scan and compare idioms.')
     parser.add_argument('--loop', action='store_true', help='Test the indexed guest and signed backedges.')
     parser.add_argument('--cluster', action='store_true', help='Compare forward equality dispatch.')
     parser.add_argument('--zero-run', action='store_true', help='Compare seven indexed scan densities.')
@@ -207,4 +243,5 @@ if __name__ == '__main__':
                         help='Replace large builds with off-base and off-cmp built without BAD_SIGNAL.')
     args = parser.parse_args()
     collect(args.serial, args.out, args.runtime, args.dest, args.rounds, args.signal_pair, args.loop,
-            args.cluster, args.zero_run, args.pair, args.early, args.mem, args.landing, args.scalar_landing, args.stream)
+            args.cluster, args.zero_run, args.pair, args.early, args.mem, args.landing, args.scalar_landing, args.stream,
+            args.leaf32, args.pvzbytes)

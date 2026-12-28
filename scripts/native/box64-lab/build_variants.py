@@ -133,6 +133,8 @@ def call_guest(tools, out):
 
 def build(source, tools, root, out, gcc=None, small_only=False, bad_signal=True, loop=False,
           cluster=False, zero_run=False, experiment=None):
+    if experiment == 'leaf32' and not small_only:
+        raise ValueError('leaf32 requires the SAVE_MEM layout (--small-only)')
     if any(' ' in str(p) for p in (tools, root, out)):
         raise ValueError('Use paths without spaces for the cross toolchain')
     out.mkdir(parents=True, exist_ok=False)
@@ -157,10 +159,24 @@ def build(source, tools, root, out, gcc=None, small_only=False, bad_signal=True,
     if experiment:
         if experiment in ('early', 'landing', 'scalar-landing', 'hoist8', 'exact8', 'split8'):
             call_guest(tools, out)
-        if experiment in ('hoist8', 'exact8', 'split8', 'byte'):
+        if experiment in ('hoist8', 'exact8', 'split8', 'byte', 'leaf32', 'pvzbytes'):
             variants.append('landing')
-            if experiment == 'byte':
+            if experiment in ('byte', 'leaf32', 'pvzbytes'):
                 variants.append('hoist8')
+            if experiment == 'leaf32':
+                run('nasm', '-felf64', HERE/'leaf32.asm', '-o', out/'leaf-test.o')
+                run(tools/'ld.lld.exe', '-static', '-z', 'noexecstack', '-z', 'max-page-size=16384',
+                    '--section-start=.leaves=0x7ffc00', out/'leaf-test.o', '-o', out/'leaf-test')
+            if experiment == 'pvzbytes':
+                run(tools/'clang.exe', '--target=x86_64-linux-gnu', '-ffreestanding', '-fno-pic',
+                    '-fno-stack-protector', '-O2', '-DPVZ_STRINGS', '-c', HERE/'harness.c', '-o', out/'strings-main.o')
+                run('nasm', '-felf64', HERE/'pvz-strings.asm', '-o', out/'strings.o')
+                run(tools/'ld.lld.exe', '-static', '-z', 'noexecstack', '-z', 'max-page-size=16384',
+                    out/'strings.o', out/'strings-main.o', '-o', out/'strings')
+            if experiment in ('leaf32', 'pvzbytes'):
+                run('nasm', '-felf64', HERE/'scene-byte.asm', '-o', out/'byte-test.o')
+                run(tools/'ld.lld.exe', '-static', '-z', 'noexecstack', '-z', 'max-page-size=16384',
+                    out/'byte-test.o', '-o', out/'byte-test')
             if experiment == 'split8':
                 variants.append('hoist8')
                 run('nasm', '-felf64', HERE/'fault.asm', '-o', out/'fault.o')
@@ -177,13 +193,15 @@ def build(source, tools, root, out, gcc=None, small_only=False, bad_signal=True,
             variants.extend(('pair', 'mem', 'trace'))
         else:
             variants.append('landing' if experiment == 'scalar-landing' else experiment)
+        if experiment == 'leaf32':
+            variants.append('byte')
     src = prepare(source, out)
     tc = gcc_toolchain(gcc, out) if gcc else toolchain(tools, root, out)
     layouts = [('small', 'ON')] if small_only else [('small', 'ON'), ('large', 'OFF')]
     for variant in variants:
         if variant != 'base':
             # The extracted directory may itself be under an unrelated Git worktree.
-            target = src/'src/dynarec/arm64/dynarec_arm64_00.c'
+            target = src/('src/custommem.c' if variant == 'leaf32' else 'src/dynarec/arm64/dynarec_arm64_00.c')
             before = target.read_bytes()
             subprocess.run(['git', '-c', 'core.autocrlf=false', 'apply', '--directory=src',
                             HERE/f'box64-v0.4.4-{variant}.patch'],
@@ -198,7 +216,8 @@ def build(source, tools, root, out, gcc=None, small_only=False, bad_signal=True,
                     '-DCI=ON', '-DNOGIT=ON', '-DSAVE_MEM='+value,
                     '-DBAD_SIGNAL='+('ON' if bad_signal else 'OFF'))
             run('ninja', '-C', dest, '-j8', 'box64')
-            shutil.copyfile(dest/'box64', out/(name+'-'+variant))
+            suffix = 'leaf32-byte' if experiment == 'leaf32' and variant == 'byte' else variant
+            shutil.copyfile(dest/'box64', out/(name+'-'+suffix))
 
 
 if __name__ == '__main__':
@@ -210,8 +229,10 @@ if __name__ == '__main__':
     p.add_argument('--loop', action='store_true', help='Also build the loop experiment and indexed probes.')
     p.add_argument('--cluster', action='store_true', help='Build loop and forward dispatch experiments.')
     p.add_argument('--zero-run', action='store_true', help='Also build bounded runs of indexed zero comparisons.')
-    p.add_argument('--experiment', choices=('pair', 'early', 'trace', 'landing', 'scalar-landing', 'exact8', 'hoist8', 'split8', 'byte'),
+    p.add_argument('--experiment', choices=('pair', 'early', 'trace', 'landing', 'scalar-landing', 'exact8', 'hoist8', 'split8', 'byte', 'leaf32', 'pvzbytes'),
                    help='hoist8 builds scan. byte specializes unsigned i386 byte flags on top of scan. '
+                        'pvzbytes restricts byte optimization to i386 string idioms. '
+                        'leaf32 compares scan, a sparse i386 dispatch index and the index with byte. '
                         'split8 adds experimental deferred updates and fault checks.')
     p.add_argument('--bad-signal', action=argparse.BooleanOptionalAction, default=True,
                    help='Use the Box64 Android glibc signal workaround (default on).')

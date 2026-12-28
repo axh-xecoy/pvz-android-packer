@@ -1,0 +1,61 @@
+--- a/src/custommem.c
++++ b/src/custommem.c
+@@ -45,6 +45,11 @@
+ #endif
+ static uint64_t jmptbl_allocated3 = 0;
+ static uintptr_t***        box64_jmptbl3[1<<JMPTABL_SHIFT3];
++#ifdef ARM64
++// Sparse virtual index of canonical leaves, never of translated code.
++// Touch only slots for low 4 GiB leaves that were actually allocated.
++static uintptr_t* low32_leaves[1UL << (32 - JMPTABL_SHIFT0)];
++#endif
+ static uintptr_t**         box64_jmptbldefault2[1<<JMPTABL_SHIFT2];
+ #else
+ #if JMPTABL_SHIFT2 != 16
+@@ -1979,6 +1984,13 @@
+         }
+ #endif
+     }
++#ifdef ARM64
++    if (!idx3 && idx2 < (1UL << (32 - JMPTABL_START2))) {
++        uintptr_t slot = (idx2 << JMPTABL_SHIFT1) | idx1;
++        uintptr_t* leaf = __atomic_load_n(&box64_jmptbl3[idx3][idx2][idx1], __ATOMIC_ACQUIRE);
++        __atomic_store_n(&low32_leaves[slot], leaf, __ATOMIC_RELEASE);
++    }
++#endif
+     return &box64_jmptbl3[idx3][idx2][idx1][idx0];
+ }
+ #else
+@@ -2154,8 +2166,12 @@
+ uintptr_t getJumpTable32()
+ {
+     #ifdef JMPTABL_SHIFT4
++    #ifdef ARM64
++    return (uintptr_t)low32_leaves;
++    #else
+     create_jmptbl(1, 0, 0, 0, 0);
+     return (uintptr_t)box64_jmptbl3[0];
++    #endif
+     #else
+     create_jmptbl(1, 0, 0, 0);
+     return (uintptr_t)box64_jmptbl2[0];
+--- a/src/dynarec/arm64/dynarec_arm64_helper.c
++++ b/src/dynarec/arm64/dynarec_arm64_helper.c
+@@ -376,8 +376,16 @@
+         // load table
+         TABLE64C(s2, const_jmptbl32);
+         #ifdef JMPTABL_SHIFT4
+-        UBFXx(s1, xRIP, JMPTABL_START2, JMPTABL_SHIFT2);
++        // Address-dependent load of the live leaf. Missing leaves go
++        // through normal dispatch; do not cache a stale native address.
++        LSRw_IMM(s1, xRIP, JMPTABL_SHIFT0);
+         LDRx_REG_LSL3(s2, s2, s1);
++        CBNZx(s2, 3 * 4);
++        TABLE64C(s1, const_native_next);
++        B(3 * 4);
++        UBFXx(s1, xRIP, 0, JMPTABL_SHIFT0);
++        LDRx_REG_LSL3(s1, s2, s1);
++        return s1;
+         #endif
+     }
+     UBFXx(s1, xRIP, JMPTABL_START1, JMPTABL_SHIFT1);

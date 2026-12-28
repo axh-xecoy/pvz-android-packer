@@ -71,7 +71,24 @@ static void measure(u32 mode, u32 round, u32 count, u32 expected) {
 }
 
 void run(void) {
-#ifdef SCENE_BENCH
+#if defined(IMPORT_CHAIN)
+    for (u32 i = 0; i < 10; ++i) {
+        for (u32 j = 0; j < 6; ++j) {
+            u32 mode = (i/2 + ((i&1) ? 5-j : j)) % 6;
+            measure(mode, i, 524288, 17);
+        }
+    }
+#elif defined(PVZ_STRINGS)
+    const u32 lens[] = {0,7,32,127};
+    for (u32 i=0; i<6; ++i) {
+        for (u32 j=0; j<12; ++j) {
+            u32 m=(i&1)?11-j:j;
+            u32 n=m<4 ? 131072 : (m>=8 ? 65536 : 32768);
+            measure(m,i,n,m<4 ? lens[m]+1 : (m<8?2:1));
+        }
+    }
+    die(0);
+#elif defined(SCENE_BENCH)
     const u32 counts[] = {32, 2048, 128, 128, 128};
     u32 seed = 137;
     for (u32 i=0; i<1024*85; ++i) {
