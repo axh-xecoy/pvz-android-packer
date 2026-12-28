@@ -5,7 +5,6 @@ import android.os.Environment;
 
 import com.winlator.container.Container;
 import com.winlator.core.FileUtils;
-import com.winlator.core.KeyValueSet;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -90,10 +89,9 @@ public class GameProfile {
             if (!payload.classicTuning) envVars = "WINEESYNC=1";
             if (payload.optimizedClassic) envVars += " WINEDLLOVERRIDES=ddraw=n,b";
             if (payload.nativeFullscreen) envVars += " PVZ_NATIVE_FULLSCREEN=1";
-            // Let Wine mix music and effects before ALSA. The component switch also
-            // restores the built-in DLL on upgrades from native DirectSound.
-            winComponents = new KeyValueSet(Container.DEFAULT_WINCOMPONENTS)
-                    .put("directsound", 0).toString();
+            // Keep Winlator's native DirectSound component. Wine's built-in mixer
+            // stalls the game thread during bursts of overlapping effects.
+            winComponents = Container.DEFAULT_WINCOMPONENTS;
         }
     }
 

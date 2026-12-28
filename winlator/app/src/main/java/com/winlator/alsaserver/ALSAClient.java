@@ -44,6 +44,7 @@ public class ALSAClient {
     private int primeGeneration;
     private ByteBuffer sharedBuffer;
     private ByteBuffer auxBuffer;
+    private final StereoPcmBoundary boundary = new StereoPcmBoundary();
     protected final Options options;
     private static short framesPerBuffer = 256;
 
@@ -79,6 +80,7 @@ public class ALSAClient {
     }
 
     public synchronized void release() {
+        boundary.reset();
         resumeOnWrite = false;
         priming = false;
         if (sharedBuffer != null) {
@@ -190,6 +192,7 @@ public class ALSAClient {
 
     synchronized void setSuspended(boolean value) {
         if (suspended == value) return;
+        boundary.reset();
         suspended = value;
         if (value && audioTrack != null && (priming || audioTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING)) {
             priming = false;
@@ -200,6 +203,7 @@ public class ALSAClient {
     }
 
     public synchronized void stop() {
+        boundary.reset();
         resumeOnWrite = false;
         priming = false;
         if (audioTrack != null) {
@@ -209,12 +213,14 @@ public class ALSAClient {
     }
 
     public synchronized void pause() {
+        boundary.reset();
         resumeOnWrite = false;
         priming = false;
         if (audioTrack != null) audioTrack.pause();
     }
 
     public synchronized void drain() {
+        boundary.reset();
         if (priming && queuedFrames > 0) {
             finishPriming();
             return;
@@ -242,6 +248,9 @@ public class ALSAClient {
                     return;
                 }
                 if (resumeOnWrite) start();
+                if (options.primePlayback && data == auxBuffer && dataType == DataType.FLOATLE && channels == 2) {
+                    boundary.smooth(data, sampleRate);
+                }
                 if (priming && data.hasRemaining()) prime(data);
             }
             while (data.hasRemaining()) {
