@@ -33,7 +33,7 @@
 | 早期性能排查 | [分层量测](07-performance.md) · [交接简报](08-handoff-brief.md) · [证据复核](09-analysis-review.md) · [修复记录](10-fix-log.md) |
 | 阶段交接 | [12 月 3 日交接](11-handoff-20261203-2211.md) · [后续修复](12-fix-20261203-2300.md) |
 | 后续方案 | [早期独立管理器设想](68-exports-plan.md) · [重负载优化路线](70-heavy-scene-roadmap.md) |
-| 启动扩展 | [杂交版启动器的修改器目录（实验性）](prestart-experiment.md) |
+| 定制自己的 APK | [二次开发指南](secondary-development.md) |
 
 ### 浓雾选卡与 DirectDraw
 

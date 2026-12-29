@@ -62,6 +62,8 @@ python scripts/pack-game.py
 
 ## 开发与实测
 
+想在自己的发行版中添加游戏内面板或修改运行时，可以从[二次开发指南](docs/secondary-development.md)开始。
+
 [文档索引](docs/README.md)按主题整理了运行时实现、方案草案和实测记录。想了解相对上游做过哪些优化，可从[优化回顾](docs/65-optimization-retrospective.md)和[杂交版 3.21 双机复测](docs/78-release-321.md)读起。
 
 ## 开源许可
