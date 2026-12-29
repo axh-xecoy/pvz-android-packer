@@ -1,49 +1,68 @@
 # pvz-android-packer
 
-把 32 位 Windows 版《植物大战僵尸》及其改版打包成独立 Android APK。玩家点桌面图标就能进入游戏。打包作者在 [app/](app/) 里配置游戏、图标、屏幕按键和首次启动数据。
+把 32 位 Windows 版《植物大战僵尸》一代及其改版打包成独立 APK。玩家安装后点桌面图标即可启动游戏，无需另装 Winlator。
+
+游戏包面向运行 Android 8.0 及以上系统的 ARM64 设备。使用自定义安装 ID 时，目前仅支持 Android 主用户。
 
 [构建环境](docs/03-build-env.md) · [项目配置](docs/15-packager-quickstart.md) · [控件指南](docs/controls.md) · [签名与发布](docs/release.md) · [全部文档](docs/README.md)
+
+## 打出第一个 APK
+
+以下步骤使用 [app/](app/) 中的《植物大战僵尸杂交版》配置。仓库不含游戏本体和启动器，请自行准备有权使用的文件。
+
+### 1. 检查构建环境
+
+按[环境指南](docs/03-build-env.md)准备 Python 3.10+、JDK 21、Android SDK 和 `zstd`。以下命令均在仓库根目录的 PowerShell 中运行。
+
+```powershell
+python -m pip install Pillow resvg-py
+pwsh -File scripts/check-env.ps1 -CustomId
+```
 
 <a name="1-放入游戏文件"></a>
 <a name="2-设置应用名和入口"></a>
 
-## 打出第一个 APK
+### 2. 放入游戏文件
 
-1. 按[环境指南](docs/03-build-env.md)准备 Python 3.10+、JDK 21、Android SDK 和 `zstd`。
-2. 如需保留仓库示例，可[新建独立项目](docs/15-packager-quickstart.md#新建独立项目)。以下以默认项目为例。把有权使用的游戏文件放进 `app/game/`，保留 DLL、字体和资源的相对路径。仓库不含游戏本体。
-3. 用自己的配置替换 [app/pack.json](app/pack.json)。例如游戏入口在 `app/game/PlantsVsZombies.exe`，可以这样写。
+把游戏目录里的文件直接复制到 `app/game/`，保留 DLL、字体和资源的相对路径。按仓库配置，`PlantsVsZombies.exe` 和 `pvzHE-Launcher.exe` 都放在 `app/game/` 根目录。
+
+### 3. 确认启动方式
+
+杂交版的 [app/pack.json](app/pack.json) 已配置好应用名称、版本和启动入口。
 
 ```json
 {
-  "name": "我的植物大战僵尸改版",
-  "shortName": "我的改版",
-  "id": "com.example.pvz",
-  "version": "1.0.0",
-  "exe": "PlantsVsZombies.exe"
+  "name": "植物大战僵尸杂交版",
+  "shortName": "经典杂交版",
+  "id": "com.xecoy.pvzhe",
+  "version": "3.21.1",
+  "versionCode": 6042034,
+  "exe": "PlantsVsZombies.exe",
+  "exec": "pvzHE-Launcher.exe"
 }
 ```
 
 <a name="直接启动游戏"></a>
 <a name="先执行脚本或启动器"></a>
 
-`exe` 只填实际游戏的文件名。需要先运行批处理或启动器时，另加可选字段 `"exec": "Launcher.exe"`，见[启动命令示例](docs/15-packager-quickstart.md#选择启动方式)。每款游戏请使用独立的安装 ID。
+这份配置先执行 `exec` 指定的启动器。启动器检测更新后启动游戏，打包器根据 `exe` 识别游戏窗口。**没有启动器时，删除 `exec` 这一行和上一行末尾的逗号**，即可直接运行 `PlantsVsZombies.exe`。
 
-仓库中的图标、注册表、控件、开放目录和小贴士是杂交版示例。换游戏时，请换掉或移除 `icon.ico`，按需修改其余配置。将 `registry.json`、`exports.json` 或 `tips.json` 写成 `[]` 可分别清空对应预设。`controls.json` 写成 `{}` 可隐藏屏幕按钮。默认支持单指轻点、拖拽和双指上下滚动。
+**准备打包其他改版，或与已安装的正式版并存？** 请使用独立的安装 ID（`id`）。建议[新建独立项目](docs/15-packager-quickstart.md#新建独立项目)，避免沿用杂交版的图标、快捷键、注册表和存档路径。
 
-<a name="4-校验并打包"></a>
-
-在仓库根目录运行以下命令，依次安装依赖、检查环境、校验配置并打包。
+### 4. 校验并打包
 
 ```powershell
-python -m pip install Pillow resvg-py
-pwsh -File scripts/check-env.ps1 -CustomId
 python scripts/pack-game.py --validate-only
 python scripts/pack-game.py
 ```
 
-最后一条命令生成 Debug APK、校验文件和构建报告，放在 `output/<id>/<version>/`。示例对应 `output/com.example.pvz/1.0.0/`。打包器不会自动安装。要与正式版并存测试，请为测试包单独设置 `id`。
+第一条命令只校验输入。第二条生成 Debug APK、校验文件和构建报告，不会自动安装。按上面的配置，安装包位于 `output/com.xecoy.pvzhe/3.21.1/com.xecoy.pvzhe-3.21.1-debug.apk`。
+
+同一版本再次打包时，脚本不会覆盖已有文件。可用 `--output` 指定新文件名。正式发布请按[签名与发布指南](docs/release.md)生成 Release APK。
 
 ## 按需配置
+
+默认支持单指轻点、拖拽和双指上下滚动。屏幕按钮、加载提示和文件管理入口均在打包时配置。
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
@@ -56,7 +75,11 @@ python scripts/pack-game.py
 | 排查黑屏、中文缺字、画面裁切或 3D 方向 | [兼容性与运行配置](docs/compatibility.md) |
 | <a name="在手机浏览器中打开网页"></a>从游戏调用手机浏览器打开网页 | [网页跳转](docs/02-boot-flow.md#从游戏打开网页) |
 
-**升级前先核对存档位置。** 默认布局会整体替换游戏目录，包括玩家在该目录新增的文件。请让游戏把存档写到 Wine 的 C 盘。升级时保持安装 ID、签名和 `packId` 一致，`overlay/` 和 `registry.json` 只在首次初始化时生效。
+## 发布更新前
+
+**先核对存档位置。** 默认布局下，覆盖升级后首次启动会整体替换 `D:\PvZ`，玩家在该目录新增的文件也会被删除。请确认游戏把存档写到 Wine 的 C 盘。`overlay/` 和 `registry.json` 只在首次初始化时生效，升级时不会再次应用。
+
+沿用原来的安装 ID（`id`）和签名，并确保[版本编号](docs/release.md#版本号与升级)高于上一次发布值。发布前请用旧版存档做一次[覆盖升级测试](docs/initialization.md#覆盖升级前的检查)。
 
 <a name="开发手记"></a>
 
