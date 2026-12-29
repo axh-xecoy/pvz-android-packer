@@ -48,19 +48,6 @@ def canvas_bytes(w, h):
     return pushes, stores
 
 
-def linked_image(dll, symbol):
-    """One section with a PE32 import descriptor, lookup table and named import."""
-    data = executable_bytes() + bytearray(512)
-    base = len(data) - 512
-    struct.pack_into('<III', data, base - 40 + 12, 0x1000, 512, base)
-    struct.pack_into('<5I', data, 88 + 92, 16, 0, 0, 0x1000, 40)
-    struct.pack_into('<I8xII', data, base, 0x1040, 0x1080, 0x1040)
-    struct.pack_into('<I', data, base + 64, 0x10c0)
-    data[base+128:base+128+len(dll)] = dll
-    data[base+194:base+194+len(symbol)] = symbol
-    return data
-
-
 class PackGameTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -767,7 +754,9 @@ class PackGameTest(unittest.TestCase):
             self.assertIn(("D", "Game", "ddraw.dll"), pack.files)
         wrapper = game / "DDraw.dll"
         wrapper.write_bytes(b"custom")
-        self.assertEqual(validate().metadata["runtime"], generic["runtime"])
+        self.assertTrue(generic["runtime"]["dualRenderer"])
+        self.assertEqual(validate().metadata["runtime"],
+                         {k: v for k, v in generic["runtime"].items() if k != "dualRenderer"})
         wrapper.unlink()
         exe.write_bytes(exe.read_bytes() + b"".join(canvas_bytes(880, 600)))
         detected = validate().metadata["runtime"]
@@ -794,6 +783,7 @@ class PackGameTest(unittest.TestCase):
         self.assertNotIn("legacyD3D7", validate().metadata["runtime"])
         client.write_bytes(client.read_bytes() + b"\0DirectDrawCreateEx")
         legacy = validate()
+        self.assertNotIn("dualRenderer", legacy.metadata["runtime"])
         self.assertNotIn(("D", "Game", "ddraw.dll"), legacy.files)
         self.assertNotIn(("D", "Game", "d3dim700.dll"), legacy.files)
         staged = self.temp / "legacy"
@@ -828,7 +818,7 @@ class PackGameTest(unittest.TestCase):
         self.assertEqual(profile.sha256, packer.file_sha256(self.exe))
         self.assertIsNone(profile.screen_size)
 
-    def test_dx11_follows_imports_not_game_or_module_names(self):
+    def test_dual_renderers_do_not_depend_on_game_imports_or_configuration(self):
         self.config = {"id": "com.winlator", "name": "Mod", "version": "1.0.0",
                        "exe": "NewGame.exe", "icon": "icon.png"}
         self.write_config()
@@ -837,41 +827,31 @@ class PackGameTest(unittest.TestCase):
         (self.root / "registry.json").write_text("[]")
         (self.root / "controls.json").write_text("{}")
         exe = game / "NewGame.exe"
-        module = game / "Artwork.DLL"
-        ini = game / "Preferences.INI"
-        mixed = linked_image(b"ARTWORK.dll", b"Draw") + b"ddraw.dll\0DirectDrawCreate\0LawnStrings.txt"
-        exe.write_bytes(mixed)
-        dx = linked_image(b"D3D11.DLL", b"D3D11CreateDeviceAndSwapChain")
-        module.write_bytes(dx + "preferences.ini\0".encode("utf-16le"))
-        ini.write_bytes(b"[Other]\nEnabled=0\n[dx11]\r\n Enabled = 1 ; on\r\n")
-
         def runtime():
             return packer.validate_pack(self.root).metadata["runtime"]
 
-        self.assertEqual(runtime()["dx11"], {"config": ini.name})
-        for contents in (b"[DX11]\nEnabled=0", b"[other]\nEnabled=1",
-                         b"[DX11]\nEnabled=1\nEnabled=0", b"[DX11]\nEnabled=1\n[DX11]"):
-            ini.write_bytes(contents)
-            self.assertNotIn("dx11", runtime())
-            self.assertEqual(runtime()["tuning"], packer.pack_classic.GLES)
-        ini.write_bytes(b"[DX11]\nEnabled=1")
+        # The game can load a graphics library long after startup.
+        exe.write_bytes(executable_bytes())
+        self.assertTrue(runtime()["dualRenderer"])
+        exe.write_bytes(executable_bytes() + b"ddraw.dll\0DirectDrawCreate\0LawnStrings.txt")
+        expected = runtime()
+        self.assertTrue(expected["dualRenderer"])
+        self.assertEqual(expected["tuning"], packer.pack_classic.GLES)
+        for file, contents in (("Render.ini", b"[DX11]\nEnabled=0\nFullscreen=0"),
+                               ("Preferences.INI", b"[DX11]\nEnabled=1\nEnabled=0"),
+                               ("profile.json", b'{"gpu":"auto"}'),
+                               ("late.dll", b"D3D11CreateDevice\0")):
+            item = game / file
+            item.write_bytes(contents)
+            self.assertEqual(runtime(), expected)
+            self.assertEqual(item.read_bytes(), contents)
         for wrapper in ("ddraw.dll", "D3D11.dll", "dxgi.DLL", "d3dim700.dll"):
             (game / wrapper).write_bytes(b"custom")
-            self.assertNotIn("dx11", runtime())
+            self.assertNotIn("dualRenderer", runtime())
             (game / wrapper).unlink()
-        exe.write_bytes(mixed.replace(b"ARTWORK.dll", b"MISSING.dll"))
-        self.assertNotIn("dx11", runtime())
-        exe.write_bytes(mixed)
-        module.write_bytes(linked_image(b"d3d11.dll", b"D3D11CoreGetLayeredDeviceSize")
-                           + b"preferences.ini\0D3D11CreateDevice\0")
-        self.assertNotIn("dx11", runtime())
-        module.write_bytes(dx[:450])
-        self.assertNotIn("dx11", runtime())
-        exe.write_bytes(linked_image(b"d3d11.dll", b"D3D11CreateDevice"))
-        self.assertEqual(runtime()["dx11"], {})
         self.config["preset"] = "pvz-classic"
         self.write_config()
-        self.assertNotIn("dx11", runtime())
+        self.assertNotIn("dualRenderer", runtime())
 
     def test_canvas_detection_requires_independent_consistent_evidence(self):
         header = executable_bytes() + b"ddraw.dll\0DirectDrawCreateEx\0LawnStrings.txt"

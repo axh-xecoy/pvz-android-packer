@@ -1,32 +1,16 @@
 package com.pvzhe.hybrid;
 
-import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Once DX11 is selected, a driver failure must never change the game's API. */
-final class Dx11Switch {
-    enum Backend {
-        CLASSIC(null), TURNIP(null), VORTEK(null),
-        INVALID_CONFIG("无法读取 DX11 开关，请检查游戏配置中的 [DX11] Enabled");
-
-        final String error;
-        Backend(String error) { this.error = error; }
-    }
-
-    enum Mode { ON, OFF, INVALID }
-
+/** Prepare the Vulkan provider independently from DirectDraw. */
+public final class Dx11Switch {
     // Match the GPU family, including Adreno names without a numeric model.
     private static final Pattern ADRENO = Pattern.compile("(?i)\\badreno(?:\\b|[0-9])");
 
-    static Backend select(Mode mode, String renderer) {
-        if (mode == Mode.INVALID) return Backend.INVALID_CONFIG;
-        if (mode == Mode.OFF) return Backend.CLASSIC;
-        return renderer != null && ADRENO.matcher(renderer).find() ? Backend.TURNIP : Backend.VORTEK;
+    public static boolean useTurnip(String renderer) {
+        return renderer != null && ADRENO.matcher(renderer).find();
     }
-
-    private static final Pattern LINE = Pattern.compile(
-            "(?im)^[ \\t]*(?:\\[([^]\\r\\n]+)]|enabled[ \\t]*=[ \\t]*([^;\\r\\n]*))");
 
     // Some dual-renderer clients also run the old DirectDraw probe under
     // DXVK. Its result is specific to that adapter, not the classic one.
@@ -71,29 +55,5 @@ final class Dx11Switch {
             registry = registry.replace(game, game + (game.endsWith("\n") ? "" : "\n") + setting + "\n");
         }
         return registry;
-    }
-
-    static Mode readMode(byte[] bytes) {
-        // Read ASCII keys without having to decode GBK comments.
-        String text = new String(bytes, StandardCharsets.ISO_8859_1);
-        int bom = text.startsWith("\u00ef\u00bb\u00bf") ? 3 : 0;
-        Matcher lines = LINE.matcher(text).region(bom, text.length());
-        boolean section = false, seen = false;
-        Mode mode = Mode.INVALID;
-        while (lines.find()) {
-            if (lines.group(1) != null) {
-                section = "DX11".equalsIgnoreCase(lines.group(1));
-                if (section && seen) return Mode.INVALID;
-                seen |= section;
-            } else if (section) {
-                if (mode != Mode.INVALID) return Mode.INVALID;
-                switch (lines.group(2).trim()) {
-                    case "1": mode = Mode.ON; break;
-                    case "0": mode = Mode.OFF; break;
-                    default: return Mode.INVALID;
-                }
-            }
-        }
-        return mode;
     }
 }

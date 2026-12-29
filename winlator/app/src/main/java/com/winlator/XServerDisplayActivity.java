@@ -115,7 +115,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private com.pvzhe.hybrid.GameControls gameControls;
     private XEnvironment environment;
     private boolean packagedSession;
-    private boolean packagedDx11;
+    private boolean dualRenderer;
     private boolean waitingForWindow;
     private com.pvzhe.hybrid.GameStartup startup;
     private com.pvzhe.hybrid.LaunchChoice launchChoice;
@@ -232,8 +232,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         AppUtils.keepScreenOn(this);
         setContentView(R.layout.xserver_display_activity);
         packagedSession = getIntent().hasExtra("packaged_exe_dos");
-        String dx11Driver = packagedSession ? getIntent().getStringExtra("packaged_dx11_driver") : null;
-        packagedDx11 = GraphicsDrivers.TURNIP.equals(dx11Driver) || GraphicsDrivers.VORTEK.equals(dx11Driver);
+        dualRenderer = packagedSession && getIntent().getBooleanExtra("dual_renderer", false);
+        boolean turnip = dualRenderer && com.pvzhe.hybrid.Dx11Switch.useTurnip(
+                com.winlator.core.GPUHelper.glGetRenderer(this));
         if (!packagedSession) ForegroundService.startSession(this, false);
         preloaderDialog = new PreloaderDialog(this);
         preferences = PreferenceManager.getDefaultSharedPreferences(this);
@@ -319,12 +320,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
 
             if (!BuildConfig.HAS_PULSEAUDIO) audioDriver = AudioDrivers.ALSA;
-            if (packagedDx11) {
-                graphicsDriver = dx11Driver + "," + GraphicsDrivers.GLADIO;
-                dxwrapper = DXWrappers.DXVK;
-                dxwrapperConfig = "version=" + DefaultVersion.MAJOR_DXVK;
-                // Leave space for Wine's window decorations outside the client.
-                screenInfo = new ScreenInfo(screenInfo.width + 64, screenInfo.height + 48);
+            if (dualRenderer) {
+                graphicsDriver = (turnip ? GraphicsDrivers.TURNIP : GraphicsDrivers.VORTEK) + "," + GraphicsDrivers.GLADIO;
             }
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             // 由 profile 控制 GLX 画面的垂直方向修正。
@@ -343,7 +340,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         inputControlsManager = new InputControlsManager(this);
         xServer = new XServer(this, screenInfo);
-        if (GraphicsDrivers.TURNIP.equals(dx11Driver)) xServer.getExtension(PresentExtension.class).useTurnipDx11();
+        if (turnip) xServer.getExtension(PresentExtension.class).useTurnipDx11();
         xServer.setWinHandler(winHandler);
         final String gameExe = getIntent().getStringExtra("packaged_exe_dos");
         final boolean hideDesktop = shortcut != null || getIntent().hasExtra("exec_path");
@@ -767,8 +764,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
             envVars.putAll(container.getEnvVars());
-            if (packagedDx11) {
-                envVars.remove("PVZ_NATIVE_FULLSCREEN");
+            if (dualRenderer) {
                 envVars.put("WINEDLLOVERRIDES", (getIntent().getBooleanExtra("optimized_classic", false)
                         ? "ddraw," : "") + "d3d11,dxgi=n,b");
             }
@@ -812,7 +808,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             VortekRendererComponent.Options options = VortekRendererComponent.Options.fromKeyValueSet(this, graphicsDriverConfig[0]);
             UnixSocketConfig vortekSocket = UnixSocketConfig.create(rootPath, UnixSocketConfig.VORTEK_SERVER_PATH);
             envVars.put("WINLATOR_VORTEK_SOCKET", vortekSocket.path);
-            VortekRendererComponent vortekRendererComponent = new VortekRendererComponent(xServer, vortekSocket, options, packagedDx11);
+            VortekRendererComponent vortekRendererComponent = new VortekRendererComponent(xServer, vortekSocket, options, dualRenderer);
             environment.addComponent(vortekRendererComponent);
         }
         if (graphicsDriver[1].equals(GraphicsDrivers.VIRGL)) {
@@ -1149,6 +1145,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         String ddrawWrapper = dxwrapperConfig[0].get("ddrawWrapper", DXWrappers.WINED3D);
         cacheId += "-"+DXWrappers.VKD3D+"-"+dxwrapperConfig[1].get("version", DefaultVersion.VKD3D)+"-"+ddrawWrapper;
+        if (dualRenderer) {
+            cacheId += "-dx11only-" + DefaultVersion.MAJOR_DXVK;
+            DXVKConfigDialog.setEnvVars(this, new KeyValueSet("version=" + DefaultVersion.MAJOR_DXVK), envVars);
+        }
         boolean changed = !cacheId.equals(container.getExtra("dxwrapper"));
         logTime("dxwrapper cacheId="+cacheId+" changed="+changed+" dxvkDefault="+DefaultVersion.DXVK(graphicsDriver[0]));
         VKD3DConfigDialog.setEnvVars(dxwrapperConfig[1], envVars);
@@ -1156,7 +1156,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (ddrawWrapper.equals(DXWrappers.CNC_DDRAW)) envVars.put("CNC_DDRAW_CONFIG_FILE", "C:\\ProgramData\\cnc-ddraw\\ddraw.ini");
 
         if (!changed) return false;
-        container.putExtra("dxwrapper", cacheId);
 
         File rootDir = rootFS.getRootDir();
         File windowsDir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows");
@@ -1190,6 +1189,23 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (!hasD3D10DllFile[0]) restoreBuiltinDllFiles("d3d10.dll", "d3d10_1.dll");
         }
 
+        if (dualRenderer) {
+            // Keep WineD3D and DirectDraw in place. Only the 32-bit D3D11
+            // entry points are supplied by DXVK, including for LoadLibrary.
+            String asset = "dxwrapper/dxvk-" + DefaultVersion.MAJOR_DXVK + ".tzst";
+            File wow = new File(windowsDir, "syswow64");
+            java.util.Set<String> required = new java.util.HashSet<>();
+            required.add("d3d11.dll");
+            required.add("dxgi.dll");
+            boolean ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, asset, windowsDir,
+                    (file, size) -> {
+                        String name = file.getName();
+                        if (!file.getParentFile().getName().equals("syswow64")) return null;
+                        return size > 0 && required.remove(name) ? new File(wow, name) : null;
+                    });
+            if (!ok || !required.isEmpty()) throw new IllegalStateException("无法部署 32 位 DX11 组件");
+        }
+
         GeneralComponents.extractFile(GeneralComponents.Type.VKD3D, this, dxwrapperConfig[1].get("version"), DefaultVersion.VKD3D);
 
         File containerSysWoW64Dir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows/syswow64");
@@ -1214,6 +1230,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 restoreBuiltinDllFiles("ddraw.dll");
                 break;
         }
+        container.putExtra("dxwrapper", cacheId);
         return true;
     }
 

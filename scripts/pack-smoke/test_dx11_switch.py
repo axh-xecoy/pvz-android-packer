@@ -1,4 +1,4 @@
-"""Check read-only renderer selection and failures without a phone."""
+"""Check Vulkan provider choice and classic display settings."""
 import os
 from pathlib import Path
 import subprocess
@@ -7,7 +7,7 @@ import unittest
 
 
 class Dx11SwitchTest(unittest.TestCase):
-    def test_ini(self):
+    def test_graphics(self):
         root = Path(__file__).resolve().parents[2]
         source = root / 'winlator/app/src/main/java/com/pvzhe/hybrid/Dx11Switch.java'
         jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else Path()
@@ -15,34 +15,14 @@ class Dx11SwitchTest(unittest.TestCase):
             test = Path(tmp) / 'Check.java'
             test.write_text(r'''
 package com.pvzhe.hybrid;
-import java.nio.charset.StandardCharsets;
 class Check {
     public static void main(String[] args) {
-        for (String s : new String[]{"[DX11]\nEnabled=1", "\ufeff[dx11]\r\n Enabled = 1 ; test\r\n",
-                "[Other]\nEnabled=0\n[DX11]\nENABLED=1\n[Audio]\nEnabled=1"}) {
-            byte[] data = s.getBytes(StandardCharsets.UTF_8);
-            byte[] original = data.clone();
-            assert Dx11Switch.readMode(data) == Dx11Switch.Mode.ON;
-            assert java.util.Arrays.equals(original, data);
-        }
-        assert Dx11Switch.readMode("[DX11]\nEnabled=0  ; manual".getBytes(StandardCharsets.UTF_8)) == Dx11Switch.Mode.OFF;
-        for (String s : new String[]{"", "[Other]\nEnabled=1", "[DX11]\nEnabled=2",
-                "[DX11]\nEnabled=1\nEnabled=0", "[DX11]\nEnabled=1\n[DX11]",
-                "[DX11]\n;Enabled=1", "[DX11]\nEnabled=11", "[DX11]\n[Other]\nEnabled=1"}) {
-            assert Dx11Switch.readMode(s.getBytes(StandardCharsets.UTF_8)) == Dx11Switch.Mode.INVALID;
-        }
         for (String gpu : new String[]{"Adreno (TM) 619", "Adreno 830", "Qualcomm Adreno", "ADRENO740"}) {
-            assert Dx11Switch.select(Dx11Switch.Mode.ON, gpu) == Dx11Switch.Backend.TURNIP;
+            assert Dx11Switch.useTurnip(gpu);
         }
         for (String gpu : new String[]{null, "", "Mali-G925", "Mali-G76", "PowerVR", "Xclipse 920", "Other"}) {
-            assert Dx11Switch.select(Dx11Switch.Mode.ON, gpu) == Dx11Switch.Backend.VORTEK;
+            assert !Dx11Switch.useTurnip(gpu);
         }
-        for (String gpu : new String[]{null, "Adreno 619", "PowerVR"}) {
-            assert Dx11Switch.select(Dx11Switch.Mode.OFF, gpu) == Dx11Switch.Backend.CLASSIC;
-            assert Dx11Switch.select(Dx11Switch.Mode.INVALID, gpu) == Dx11Switch.Backend.INVALID_CONFIG;
-        }
-        for (Dx11Switch.Backend b : Dx11Switch.Backend.values())
-            assert (b.error == null) == (b == Dx11Switch.Backend.CLASSIC || b == Dx11Switch.Backend.TURNIP || b == Dx11Switch.Backend.VORTEK);
         String game = "\n[Software\\\\PopCap\\\\PlantsVsZombies";
         String initial = game + "]\n\"CurUser\"=\"Player\"\n";
         String test = game + "\\\\Test3D] 123\n#time=123\n\"DisplayGUID\"=hex:01"

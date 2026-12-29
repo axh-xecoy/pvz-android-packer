@@ -48,7 +48,6 @@ public class Provisioner {
         public String cwdOverride;
         public String packagedExeDos;
         public String packagedCwdDos;
-        Dx11Switch.Backend backend = Dx11Switch.Backend.CLASSIC;
     }
 
     public static synchronized Result ensure(Context context, GameProfile profile, Progress progress) throws Exception {
@@ -83,7 +82,7 @@ public class Provisioner {
         if (payload == null) {
             result.execPath = new File(gameDir, profile.exeName).getAbsolutePath();
         } else {
-            result.backend = payload.deploy(context, gameDir, container.getRootDir(), container.id, progress);
+            payload.deploy(context, gameDir, container.getRootDir(), container.id, progress);
             result.execPath = payload.hostExe(container.getRootDir(), gameDir).getAbsolutePath();
             result.cwdOverride = payload.hostCwd(container.getRootDir(), gameDir).getAbsolutePath();
             result.packagedExeDos = payload.exeDos();

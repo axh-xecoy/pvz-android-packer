@@ -23,7 +23,6 @@ import zlib
 import pe_icon
 import pack_android
 import pack_classic
-import pack_dx11
 import pack_output
 import pack_runtime
 import pack_signing
@@ -730,10 +729,11 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         metadata["runtime"] = {"profile": PROFILE}
         if (mount is not None and machine == 0x14c and exe[:-1] == cwd
                 and "tuning" not in raw["runtime"]):
-            local = {name_key(k[-1]): v for k, v in files.items() if k[:-1] == cwd}
-            dx11 = pack_dx11.detect(files[exe], local, detected_exe_sha256 is not None)
-            if dx11 is not None:
-                metadata["runtime"]["dx11"] = dx11
+            # Offer both APIs to Wine. Do not guess which renderer a game will
+            # use from its imports, configuration, or the name of its launcher.
+            local = {name_key(k[-1]) for k in files if k[:-1] == cwd}
+            if not local.intersection({"ddraw.dll", "d3dim700.dll", "dxgi.dll", "d3d11.dll"}):
+                metadata["runtime"]["dualRenderer"] = True
         if runtime.get("nativeFullscreen"):
             metadata["runtime"]["nativeFullscreen"] = True
         if "box64" in runtime:
@@ -772,7 +772,7 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
                 # This client also loads absolute system paths. Two ddraw instances
                 # split the device state, so deploy this pair only via Wine setup.
                 metadata["runtime"]["legacyD3D7"] = pack_classic.legacy_modules()
-                metadata["runtime"].pop("dx11", None)
+                metadata["runtime"].pop("dualRenderer", None)
             else:
                 files[dll] = pack_classic.renderer_module(tuning)
         else:
@@ -1183,9 +1183,8 @@ def main(argv=None):
                   f"preset={runtime.get('tuning', 'default')} box64={runtime.get('box64', 'builtin')}")
         if "legacyD3D7" in runtime:
             print("Detected legacy D3D7 font renderer. Using the Wine SysWOW64 compatibility pair.")
-        if "dx11" in runtime:
-            print("Detected D3D11 device creation. DXVK with Turnip on Adreno, Vortek on other GPUs. "
-                  f"Switch: {runtime['dx11'].get('config', 'direct import')}")
+        if runtime.get("dualRenderer"):
+            print("Automatic rendering: classic DirectDraw and DXVK D3D11 available at runtime.")
         previous = None
         if args.variant == "release":
             pack_output.check_history(release_history(repo, app), app)
