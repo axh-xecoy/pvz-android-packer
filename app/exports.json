@@ -2,10 +2,5 @@
   {
     "name": "存档目录",
     "path": "C:/ProgramData/PopCap Games/PlantsVsZombies/pvzHE/yourdata"
-  },
-  {
-    "name": "修改器目录",
-    "path": "C:/PreStart",
-    "info": "本目录的 exe/bat 会自动运行，陌生文件存在安全风险，请确认来源可信。"
   }
 ]
