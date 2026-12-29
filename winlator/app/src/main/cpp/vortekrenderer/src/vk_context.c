@@ -1,4 +1,5 @@
 #include "vk_context.h"
+#include "dxvk_gamma.h"
 #include "vulkan_helper.h"
 #include "request_handler.h"
 #include "sysvshared_memory.h"
@@ -159,6 +160,7 @@ void destroyVkContext(JNIEnv* env, VkContext* context) {
         context->jmethods.obj = NULL;
     }
 
+    dxvkGammaDestroy(context, VK_NULL_HANDLE);
     context->graphicsQueueIndex = 0;
 
     if (context->textureDecoder) {

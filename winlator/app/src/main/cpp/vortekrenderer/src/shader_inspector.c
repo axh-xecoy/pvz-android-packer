@@ -348,7 +348,7 @@ static void mergeCodesSorted(ShaderModule* module, ArrayList* mergeCodes) {
     MEMFREE(mergeCodes->elements);
 }
 
-static void removeSpvInstIndices(ShaderModule* module, IntArray* instIndices) {
+static void removeSpvInstIndices(ShaderModule* module, IntArray* instIndices, ArrayList* mergeCodes) {
     if (instIndices->size == 0) return;
     IntArray_sort(instIndices);
 
@@ -361,6 +361,12 @@ static void removeSpvInstIndices(ShaderModule* module, IntArray* instIndices) {
         uint32_t* newCode = memdel(module->code, module->codeSize, j * sizeof(int),
                                    instLength * sizeof(int), &newCodeSize);
         if (newCode) {
+            // PointSize may have queued a new pointer type before removing its decoration.
+            // Keep pending insertion offsets in the same word coordinates as the module.
+            for (int k = 0; k < mergeCodes->size; k++) {
+                MergeCode* pending = mergeCodes->elements[k];
+                if (pending->position > j) pending->position -= instLength;
+            }
             MEMFREE(module->code);
             module->code = newCode;
             module->codeSize = newCodeSize;
@@ -440,7 +446,7 @@ static void inspectVertexShaderCode(ShaderInspector* shaderInspector, ShaderModu
         i += instLength;
     }
 
-    removeSpvInstIndices(module, &removeInsts);
+    removeSpvInstIndices(module, &removeInsts, &mergeCodes);
 
     if (shaderInspector->convertFormatScaled) {
         opcode = SpvOpNop;

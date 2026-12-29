@@ -42,6 +42,11 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
     private final SparseArray<PresentEvent> events = new SparseArray<>();
     private SyncExtension syncExtension;
     private long eglContextPtr;
+    private boolean turnipDx11;
+
+    public void useTurnipDx11() {
+        turnipDx11 = true;
+    }
     private ScheduledExecutorService idleNotifyScheduler;
 
     private static abstract class ClientOpcodes {
@@ -184,7 +189,14 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
                 if (srcTexture instanceof GPUImage) {
                     if (eglContextPtr == 0) createCopyEGLContext(client);
                     content.setData(null);
-                    content.getTexture().copyFromSource(srcTexture);
+                    Texture target = content.getTexture();
+                    target.copyFromSource(srcTexture);
+                    if (turnipDx11) {
+                        // Only a hardware Present copy has DXVK's orientation and channels.
+                        target.setFlipY(false);
+                        target.setSwapRB(false);
+                        xServer.getRenderer().onDx11Present(window);
+                    }
                     content.forceUpdate();
                 }
                 else content.copyArea((short)0, (short)0, xOff, yOff, pixmap.drawable.width, pixmap.drawable.height, pixmap.drawable);

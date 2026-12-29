@@ -72,6 +72,7 @@ python scripts/pack-game.py
 | 预置存档、覆盖 C 盘文件、写入注册表 | [首次初始化与升级](docs/initialization.md) |
 | 在加载页开放文件管理，让玩家导入、导出存档或游戏资源 | [exports.json](docs/exports.md) |
 | 设置版本号、签名、生成 Release APK | [构建与发布](docs/release.md) |
+| 查看经典 D3D7 与 DX11 的自动选择规则 | [图形驱动选择](docs/compatibility.md#自动识别-dx11) |
 | 排查黑屏、中文缺字、画面裁切或 3D 方向 | [兼容性与运行配置](docs/compatibility.md) |
 | <a name="在手机浏览器中打开网页"></a>从游戏调用手机浏览器打开网页 | [网页跳转](docs/02-boot-flow.md#从游戏打开网页) |
 

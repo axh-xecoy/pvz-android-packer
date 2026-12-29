@@ -32,6 +32,7 @@ public class VortekRendererComponent extends EnvironmentComponent implements Con
     private final UnixSocketConfig socketConfig;
     private XConnectorEpoll connector;
     private final Options options;
+    private final boolean packagedDx11;
     private final String hostCachePath;
 
     static {
@@ -71,7 +72,8 @@ public class VortekRendererComponent extends EnvironmentComponent implements Con
         }
     }
 
-    public VortekRendererComponent(XServer xServer, UnixSocketConfig socketConfig, Options options) {
+    public VortekRendererComponent(XServer xServer, UnixSocketConfig socketConfig, Options options, boolean packagedDx11) {
+        this.packagedDx11 = packagedDx11;
         this.xServer = xServer;
         this.socketConfig = socketConfig;
         this.options = options;
@@ -126,6 +128,10 @@ public class VortekRendererComponent extends EnvironmentComponent implements Con
         if (window != null) {
             Drawable drawable = window.getContent();
             synchronized (drawable.renderLock) {
+                if (packagedDx11 && drawable.getTexture() instanceof GPUImage) {
+                    drawable.getTexture().setFlipY(false);
+                    xServer.getRenderer().onDx11Present(window);
+                }
                 drawable.forceUpdate();
             }
         }

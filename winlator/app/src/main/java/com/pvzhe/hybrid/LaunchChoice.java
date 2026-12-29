@@ -28,6 +28,7 @@ public final class LaunchChoice {
     private FileObserver observer;
     private boolean closed;
     private volatile boolean selected;
+    private Integer availableContainer;
 
     LaunchChoice(Activity activity, View root, Bundle state) {
         this.activity = activity;
@@ -52,11 +53,21 @@ public final class LaunchChoice {
         return selected;
     }
 
+    // A graphics failure after deployment leaves no pending launch callback.
+    void allowFileManagement(int containerId) {
+        availableContainer = containerId;
+    }
+
+    void waitForDeployment() {
+        availableContainer = null;
+    }
+
     private void select() {
         if (closed || filesSelected()) return;
         selected = true;
         buttons.setVisibility(View.GONE);
         showSelection();
+        if (availableContainer != null) open(availableContainer);
     }
 
     void showSelection() {

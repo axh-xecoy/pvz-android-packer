@@ -1,5 +1,6 @@
 #include "request_handler.h"
 #include "vk_context.h"
+#include "dxvk_gamma.h"
 #include "vulkan_helper.h"
 #include "sysvshared_memory.h"
 #include <android/log.h>
@@ -183,7 +184,21 @@ void vt_handle_vkCreateDevice(VkContext* context) {
 
     VkDevice device;
     VkResult result = vulkanWrapper.vkCreateDevice(physicalDevice, &createInfo, NULL, &device);
-    if (result == VK_SUCCESS) initVulkanDevice(context, physicalDevice, device);
+    if (result == VK_SUCCESS) {
+        initVulkanDevice(context, physicalDevice, device);
+        // Vortek strips robustness2 from the host device. DXVK 2.4.1 may still
+        // submit its unused gamma sampler with VK_NULL_HANDLE.
+        if (context->engineName && !strcmp(context->engineName, "DXVK") &&
+                context->engineVersion == MAKE_ENGINE_VERSION(2, 4, 1)) {
+            for (uint32_t i = 0; i < createInfo.queueCreateInfoCount; i++) {
+                const VkDeviceQueueCreateInfo* q = &createInfo.pQueueCreateInfos[i];
+                if (q->queueFamilyIndex == context->graphicsQueueIndex && !q->flags && q->queueCount) {
+                    dxvkGammaCreate(context, device, physicalDevice);
+                    break;
+                }
+            }
+        }
+    }
 
     VT_SERIALIZE_CMD(VkDevice, device);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -195,6 +210,7 @@ void vt_handle_vkDestroyDevice(VkContext* context) {
     vt_unserialize_vkDestroyDevice((VkDevice)&deviceId, NULL, context->inputBuffer, &context->memoryPool);
     VkDevice device = VkObject_fromId(deviceId);
 
+    dxvkGammaDestroy(context, device);
     vulkanWrapper.vkDestroyDevice(device, NULL);
 }
 
@@ -1129,6 +1145,16 @@ void vt_handle_vkUpdateDescriptorSets(VkContext* context) {
     VkCopyDescriptorSet descriptorCopies[descriptorCopyCount];
     vt_unserialize_vkUpdateDescriptorSets(VK_NULL_HANDLE, NULL, descriptorWrites, NULL, descriptorCopies, context->inputBuffer, &context->memoryPool);
 
+    if (descriptorWriteCount == 2 && !descriptorCopyCount &&
+            context->engineVersion == MAKE_ENGINE_VERSION(2, 4, 1) &&
+            context->engineName && !strcmp(context->engineName, "DXVK") &&
+            !dxvkGammaBind(context, device, descriptorWrites)) {
+        __android_log_print(ANDROID_LOG_ERROR, "Vortek", "Cannot bind DXVK gamma image");
+        context->status = VK_ERROR_DEVICE_LOST;
+        RingBuffer_setStatus(context->serverRing, RING_STATUS_EXIT);
+        RingBuffer_setStatus(context->clientRing, RING_STATUS_EXIT);
+        return;
+    }
     vulkanWrapper.vkUpdateDescriptorSets(device, descriptorWriteCount, descriptorWrites, descriptorCopyCount, descriptorCopies);
 }
 

@@ -35,6 +35,7 @@ typedef struct VkContext {
     VkResult status;
 
     int graphicsQueueIndex;
+    struct DxvkGamma* dxvkGamma;
 
     TextureDecoder* textureDecoder;
     ShaderInspector* shaderInspector;

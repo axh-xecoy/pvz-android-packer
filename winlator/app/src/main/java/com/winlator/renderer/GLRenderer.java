@@ -71,6 +71,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private int sceneY;
     private short sceneW;
     private short sceneH;
+    private volatile Window dx11Client;
     public final EffectComposer effectComposer = new EffectComposer(this);
 
     /** 性能采样计数器：PerfLog 每秒读取并算差值 */
@@ -186,9 +187,21 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         return best;
     }
 
+    /** Called by the Turnip or Vortek presenter for packaged DX11 sessions. */
+    public void onDx11Present(Window window) {
+        if (dx11Client == window || (long)window.getWidth() * window.getHeight()
+                < (long)xServer.screenInfo.width * xServer.screenInfo.height / 8) return;
+        dx11Client = window;
+        xServerView.queueEvent(this::updateScene);
+    }
+
     private void refreshSceneRect() {
         long minArea = (long)xServer.screenInfo.width * xServer.screenInfo.height / 8;
-        Window primary = findPrimaryLeaf(xServer.windowManager.rootWindow, minArea);
+        // Wine can retain a second, equally large DirectDraw window behind DXGI.
+        // Use the presenting client's actual rectangle for both rendering and touch.
+        if (dx11Client != null && (!dx11Client.isRenderable()
+                || dx11Client.getMapState() != Window.MapState.VIEWABLE)) dx11Client = null;
+        Window primary = dx11Client != null ? dx11Client : findPrimaryLeaf(xServer.windowManager.rootWindow, minArea);
         int nx, ny;
         short nw, nh;
         if (primary == null) {

@@ -12,6 +12,7 @@ import android.util.Log;
 import com.winlator.xenvironment.RootFS;
 import com.winlator.container.Container;
 import com.winlator.core.FileUtils;
+import com.winlator.core.GPUHelper;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -58,6 +59,8 @@ final class PackagedPayload {
     final boolean autoPresentFlip;
     final boolean classicTuning;
     final boolean optimizedClassic, glesScene, cmpBox64, legacyD3D7;
+    private final boolean dx11;
+    private final String dx11Config;
     private final Entry cmpBinary;
     private final Entry[] legacyModules;
     final String controlsJson;
@@ -204,6 +207,19 @@ final class PackagedPayload {
                 "launch.exe 未按准确大小写列入 files");
         require(cwd.equals(spellings.get(fold(cwd))) && Boolean.FALSE.equals(isFile.get(fold(cwd))),
                 "launch.cwd 必须是载荷目录，并与载荷大小写一致");
+        dx11 = runtime.has("dx11");
+        JSONObject d3d = dx11 ? runtime.getJSONObject("dx11") : null;
+        dx11Config = dx11 && d3d.has("config") ? string(d3d, "config") : null;
+        if (dx11) {
+            require(payloadLayout && !legacyD3D7 && (!classicTuning || (glesScene && dx11Config != null)),
+                    "DX11 与渲染配置不兼容");
+            if (dx11Config != null) {
+                validateComponent(dx11Config);
+                String path = cwd + "/" + dx11Config;
+                require(fold(dx11Config).endsWith(".ini") && path.equals(spellings.get(fold(path)))
+                        && Boolean.TRUE.equals(isFile.get(fold(path))), "无效的 DX11 配置路径");
+            }
+        }
     }
 
     // Each value is a fixed sequence of NUL-terminated UTF-16 fields for the Wine helper.
@@ -312,7 +328,7 @@ final class PackagedPayload {
     }
 
     /** The caller passes the actual container prefix, after the template and common DLLs are installed. */
-    void deploy(Context context, File d, File container, int containerId, Provisioner.Progress progress)
+    Dx11Switch.Backend deploy(Context context, File d, File container, int containerId, Provisioner.Progress progress)
             throws IOException, JSONException, android.content.pm.PackageManager.NameNotFoundException {
         Paths paths = new Paths();
         File wine = paths.directory(checkedContainerRoot(context, container, containerId), ".wine", false);
@@ -321,6 +337,7 @@ final class PackagedPayload {
         int stateType = type(state);
         require(stateType == 0 || stateType == OsConstants.S_IFREG, "载荷部署记录不是普通文件");
         String previousText = "";
+        String classicDisplay = "";
         JSONObject previousFiles = new JSONObject();
         long apkUpdate = context.getPackageManager().getPackageInfo(appId, 0).lastUpdateTime;
         PayloadUpdate update = PayloadUpdate.INITIALIZE;
@@ -335,6 +352,7 @@ final class PackagedPayload {
                     manifestSha256.equals(previous.optString("manifestSha256")),
                     apkUpdate == previous.optLong("apkUpdate", -1));
             if (!payloadLayout && previous.has("files")) previousFiles = previous.getJSONObject("files");
+            if (update != PayloadUpdate.INITIALIZE) classicDisplay = previous.optString("classicDisplay", "");
         }
 
         if (payloadLayout && update != PayloadUpdate.RESTART) {
@@ -362,7 +380,11 @@ final class PackagedPayload {
                 "启动文件不存在: " + exe);
         File windows = paths.directory(c, "windows", false);
         String defaults = update.initialUserSettings(registry);
-        if (!defaults.isEmpty()) {
+        Dx11Switch.Backend backend = chooseBackend(context, workDir);
+        boolean useDx11 = backend == Dx11Switch.Backend.TURNIP || backend == Dx11Switch.Backend.VORTEK;
+        boolean saveDisplay = glesScene && useDx11 && classicDisplay.isEmpty();
+        boolean restoreDisplay = glesScene && backend == Dx11Switch.Backend.CLASSIC && !classicDisplay.isEmpty();
+        if (!defaults.isEmpty() || saveDisplay || restoreDisplay) {
             File user = paths.child(wine, "user.reg");
             require(type(user) == OsConstants.S_IFREG, "Wine 用户注册表无效");
             String current;
@@ -370,9 +392,12 @@ final class PackagedPayload {
                 current = readText(in, MAX_STATE);
             }
             require(current.startsWith("WINE REGISTRY Version 2\n"), "Wine 用户注册表格式无效");
-            if (!current.endsWith(defaults)) {
+            String updated = current.endsWith(defaults) ? current : current + defaults;
+            if (saveDisplay) classicDisplay = Dx11Switch.saveClassicDisplay(updated);
+            if (restoreDisplay) updated = Dx11Switch.restoreClassicDisplay(updated, classicDisplay);
+            if (!current.equals(updated)) {
                 writeRuntimeFile(user, new java.io.ByteArrayInputStream(
-                        (current + defaults).getBytes(StandardCharsets.UTF_8)));
+                        updated.getBytes(StandardCharsets.UTF_8)));
             }
         }
         try (InputStream launcher = context.getAssets().open(ASSET_DIR + "/pack-launch.exe")) {
@@ -393,6 +418,7 @@ final class PackagedPayload {
         next.put("manifestSha256", manifestSha256);
         next.put("apkUpdate", apkUpdate);
         next.put("containerId", containerId);
+        if (!restoreDisplay && !classicDisplay.isEmpty()) next.put("classicDisplay", classicDisplay);
         if (installed != null) next.put("files", installed);
         String nextText = next.toString();
         if (!nextText.equals(previousText)) {
@@ -407,6 +433,7 @@ final class PackagedPayload {
                 cleanUp(temporary);
             }
         }
+        return backend;
     }
 
     // The separate C/ and D/ layout supports mixed-use drives, not a dedicated game root.
@@ -475,6 +502,23 @@ final class PackagedPayload {
             if (percent != lastPercent) progress.onProgress("正在安装游戏文件", percent);
             lastPercent = percent;
         }
+    }
+
+    private Dx11Switch.Backend chooseBackend(Context context, File workDir) {
+        if (!dx11) return Dx11Switch.Backend.CLASSIC;
+        Dx11Switch.Mode mode = Dx11Switch.Mode.ON;
+        if (dx11Config != null) {
+            File ini = new File(workDir, dx11Config);
+            try {
+                if (type(ini) != OsConstants.S_IFREG || ini.length() > 65536)
+                    return Dx11Switch.Backend.INVALID_CONFIG;
+                mode = Dx11Switch.readMode(java.nio.file.Files.readAllBytes(ini.toPath()));
+            } catch (IOException e) {
+                Log.w(TAG, "Cannot read DX11 configuration", e);
+                return Dx11Switch.Backend.INVALID_CONFIG;
+            }
+        }
+        return Dx11Switch.select(mode, mode == Dx11Switch.Mode.ON ? GPUHelper.glGetRenderer(context) : null);
     }
 
     File hostExe(File container, File d) { return hostPath(container, d, exe); }
