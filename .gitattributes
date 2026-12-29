@@ -9,3 +9,6 @@ winlator/app/src/main/jniLibs/** -text
 *.exe -text
 *.ico -text
 *.tzst -text
+panvk/*.sh text eol=lf
+panvk/*.patch text eol=lf
+panvk/*.zip -text

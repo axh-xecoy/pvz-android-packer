@@ -1,0 +1,17 @@
+--- a/src/vulkan/wsi/wsi_common_drm.c
++++ b/src/vulkan/wsi/wsi_common_drm.c
+@@ -202,8 +202,14 @@
+    result = chain->wsi->GetSemaphoreFdKHR(chain->device, &get_fd_info,
+                                           &sync_file_fd);
+    if (result != VK_SUCCESS)
+       return result;
++
++   /* The kbase sync provider returns -1 for an already signaled
++    * semaphore. There is no pending work to attach to the dma-buf.
++    */
++   if (sync_file_fd == -1)
++      return VK_SUCCESS;
+ 
+    result = wsi_dma_buf_import_sync_file(image->dma_buf_fd, sync_file_fd);
+    close(sync_file_fd);
+    return result;

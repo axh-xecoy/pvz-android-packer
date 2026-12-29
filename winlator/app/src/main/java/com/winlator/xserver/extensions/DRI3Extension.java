@@ -39,6 +39,7 @@ public class DRI3Extension extends Extension {
         private static final byte OPEN = 1;
         private static final byte PIXMAP_FROM_BUFFER = 2;
         private static final byte BUFFER_FROM_PIXMAP = 3;
+        private static final byte FENCE_FROM_FD = 4;
         private static final byte PIXMAP_FROM_BUFFERS = 7;
     }
 
@@ -167,11 +168,16 @@ public class DRI3Extension extends Extension {
             Drawable drawable = xServer.drawableManager.createDrawable(pixmapId, totalWidth, height, depth);
             drawable.setData(buffer);
             drawable.setTexture(null);
-            drawable.setOnDestroyListener(onDestroyDrawableListener);
+            if (xServer.panVk) {
+                // Keep the DMA-BUF file description alive for CPU synchronization.
+                drawable.setOnDestroyListener(new PanVkBuffer(fd, buffer));
+                fd = -1;
+            }
+            else drawable.setOnDestroyListener(onDestroyDrawableListener);
             xServer.pixmapManager.createPixmap(drawable);
         }
         finally {
-            XConnectorEpoll.closeFd(fd);
+            if (fd >= 0) XConnectorEpoll.closeFd(fd);
         }
     }
 
@@ -182,6 +188,22 @@ public class DRI3Extension extends Extension {
             case ClientOpcodes.QUERY_VERSION :
                 queryVersion(client, inputStream, outputStream);
                 break;
+            case ClientOpcodes.FENCE_FROM_FD: {
+                int fd = inputStream.getAncillaryFd();
+                if (fd < 0) throw new BadAlloc();
+                try {
+                    if (!xServer.panVk || client.getRemainingRequestLength() != 12) throw new BadImplementation();
+                    inputStream.skip(4);
+                    int id = inputStream.readInt();
+                    boolean triggered = inputStream.readByte() != 0;
+                    inputStream.skip(3);
+                    xServer.getExtension(SyncExtension.class).importFence(client, id, fd, triggered);
+                }
+                finally {
+                    XConnectorEpoll.closeFd(fd);
+                }
+                break;
+            }
             case ClientOpcodes.OPEN :
                 try (XLock lock = xServer.lock(XServer.Lockable.DRAWABLE_MANAGER)) {
                     open(client, inputStream, outputStream);

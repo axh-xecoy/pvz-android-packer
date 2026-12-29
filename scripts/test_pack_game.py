@@ -48,7 +48,47 @@ def canvas_bytes(w, h):
     return pushes, stores
 
 
+def linked_image(dll, symbol):
+    """One section with a PE32 import descriptor, lookup table and named import."""
+    data = executable_bytes() + bytearray(512)
+    base = len(data) - 512
+    struct.pack_into('<III', data, base - 40 + 12, 0x1000, 512, base)
+    struct.pack_into('<5I', data, 88 + 92, 16, 0, 0, 0x1000, 40)
+    struct.pack_into('<I8xII', data, base, 0x1040, 0x1080, 0x1040)
+    struct.pack_into('<I', data, base + 64, 0x10c0)
+    data[base+128:base+128+len(dll)] = dll
+    data[base+194:base+194+len(symbol)] = symbol
+    return data
+
+
 class PackGameTest(unittest.TestCase):
+    def test_panvk_bundle_matches_device_runtime(self):
+        source = SCRIPT.parents[1] / "winlator/app/src/main/java/com/pvzhe/hybrid/PanVkRuntime.java"
+        fields = source.read_text(encoding="utf-8").split("String[] FILES = {", 1)[1].split("};", 1)[0]
+        expected = set(re.findall(r'"([^"]+)"', fields))
+        with zipfile.ZipFile(io.BytesIO(packer.pack_panvk.runtime_bytes())) as archive:
+            self.assertEqual(set(archive.namelist()), expected | {"NOTICE.txt"})
+            for name in expected:
+                elf = archive.read(name)
+                self.assertEqual(elf[:6], b"\x7fELF\x02\x01")
+                self.assertEqual(struct.unpack_from("<H", elf, 18)[0], 183)  # EM_AARCH64
+
+    def test_panvk_offline_checksum(self):
+        module = packer.pack_panvk
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "panvk"
+            module.stage(target)
+            self.assertEqual(set(p.name for p in target.iterdir()), set(module.FILES))
+            probe = (target / "probe").read_bytes()
+            self.assertTrue(probe.startswith(b"\x7fELF"))
+            # A cached fill-only executable would pass the ELF checks above.
+            for symbol in (b"vkCmdDraw", b"vkCmdCopyImageToBuffer", b"vkGetMemoryFdKHR"):
+                self.assertIn(symbol + b"\0", probe)
+            self.assertGreaterEqual(probe.count(struct.pack("<I", 0x07230203)), 2)  # SPIR-V
+            with patch.object(module, "ARCHIVE", target / "NOTICE.txt"):
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    module.runtime_bytes()
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -814,6 +854,51 @@ class PackGameTest(unittest.TestCase):
         profile = packer.pack_classic.detect_renderer(self.exe)
         self.assertEqual(profile.sha256, packer.file_sha256(self.exe))
         self.assertIsNone(profile.screen_size)
+
+    def test_dx11_follows_imports_not_game_or_module_names(self):
+        self.config = {"id": "com.winlator", "name": "Mod", "version": "1.0.0",
+                       "exe": "NewGame.exe", "icon": "icon.png"}
+        self.write_config()
+        game = self.root / "game"
+        game.mkdir()
+        (self.root / "registry.json").write_text("[]")
+        (self.root / "controls.json").write_text("{}")
+        exe = game / "NewGame.exe"
+        module = game / "Artwork.DLL"
+        ini = game / "Preferences.INI"
+        mixed = linked_image(b"ARTWORK.dll", b"Draw") + b"ddraw.dll\0DirectDrawCreate\0LawnStrings.txt"
+        exe.write_bytes(mixed)
+        dx = linked_image(b"D3D11.DLL", b"D3D11CreateDeviceAndSwapChain")
+        module.write_bytes(dx + "preferences.ini\0".encode("utf-16le"))
+        ini.write_bytes(b"[Other]\nEnabled=0\n[dx11]\r\n Enabled = 1 ; on\r\n")
+
+        def runtime():
+            return packer.validate_pack(self.root).metadata["runtime"]
+
+        self.assertEqual(runtime()["dx11"], {"config": ini.name, "panvk": True})
+        for contents in (b"[DX11]\nEnabled=0", b"[other]\nEnabled=1",
+                         b"[DX11]\nEnabled=1\nEnabled=0", b"[DX11]\nEnabled=1\n[DX11]"):
+            ini.write_bytes(contents)
+            self.assertNotIn("dx11", runtime())
+            self.assertEqual(runtime()["tuning"], packer.pack_classic.GLES)
+        ini.write_bytes(b"[DX11]\nEnabled=1")
+        for wrapper in ("ddraw.dll", "D3D11.dll", "dxgi.DLL", "d3dim700.dll"):
+            (game / wrapper).write_bytes(b"custom")
+            self.assertNotIn("dx11", runtime())
+            (game / wrapper).unlink()
+        exe.write_bytes(mixed.replace(b"ARTWORK.dll", b"MISSING.dll"))
+        self.assertNotIn("dx11", runtime())
+        exe.write_bytes(mixed)
+        module.write_bytes(linked_image(b"d3d11.dll", b"D3D11CoreGetLayeredDeviceSize")
+                           + b"preferences.ini\0D3D11CreateDevice\0")
+        self.assertNotIn("dx11", runtime())
+        module.write_bytes(dx[:450])
+        self.assertNotIn("dx11", runtime())
+        exe.write_bytes(linked_image(b"d3d11.dll", b"D3D11CreateDevice"))
+        self.assertEqual(runtime()["dx11"], {})
+        self.config["preset"] = "pvz-classic"
+        self.write_config()
+        self.assertNotIn("dx11", runtime())
 
     def test_canvas_detection_requires_independent_consistent_evidence(self):
         header = executable_bytes() + b"ddraw.dll\0DirectDrawCreateEx\0LawnStrings.txt"

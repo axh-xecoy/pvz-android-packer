@@ -11,6 +11,12 @@
 #include <sys/ipc.h>
 #include <sys/syscall.h>
 #include <jni.h>
+#include <linux/futex.h>
+#include <linux/dma-buf.h>
+#include <poll.h>
+#include <errno.h>
+#include <sys/ioctl.h>
+#include <limits.h>
 #include <android/log.h>
 #include <android/sharedmem.h>
 
@@ -96,4 +102,33 @@ Java_com_winlator_sysvshm_SysVSharedMemory_createMemoryFd(JNIEnv *env, jclass ob
     if (fd < 0) return -1;
 
     return fd;
+}
+
+// libxshmfence's shared futex protocol: -1 waiting, 0 idle, 1 triggered.
+JNIEXPORT void JNICALL Java_com_winlator_xserver_extensions_SyncExtension_signalShared(JNIEnv *env, jclass cls, jobject memory) {
+    int *word = (*env)->GetDirectBufferAddress(env, memory);
+    if (!word || (*env)->GetDirectBufferCapacity(env, memory) < 4) return;
+    int prev = __atomic_exchange_n(word, 1, __ATOMIC_ACQ_REL);
+    if (prev == -1) syscall(SYS_futex, word, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
+}
+
+// poll waits for the writer. DMA_BUF_IOCTL_SYNC handles CPU cache coherency separately.
+JNIEXPORT jint JNICALL Java_com_winlator_xserver_extensions_PanVkBuffer_syncRead(
+        JNIEnv *env, jclass cls, jint fd, jboolean start) {
+    if (start) {
+        struct pollfd watch = {.fd = fd, .events = POLLIN};
+        // Bound latency if the GPU stalls. Never sample an unfinished buffer.
+        int result = poll(&watch, 1, 32);
+        if (result < 0) return errno;
+        if (!result) return ETIMEDOUT;
+        if (!(watch.revents & POLLIN) || (watch.revents & (POLLERR | POLLNVAL))) return EIO;
+    }
+    struct dma_buf_sync access = {
+        .flags = DMA_BUF_SYNC_READ | (start ? DMA_BUF_SYNC_START : DMA_BUF_SYNC_END)
+    };
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &access) == 0) return 0;
+        if (errno != EINTR && errno != EAGAIN) break;
+    }
+    return errno;
 }

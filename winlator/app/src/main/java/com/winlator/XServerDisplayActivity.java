@@ -80,6 +80,7 @@ import com.winlator.winhandler.WinHandler;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xenvironment.RootFS;
 import com.winlator.xserver.extensions.GLXExtension;
+import com.winlator.xserver.extensions.PresentExtension;
 import com.winlator.xenvironment.XEnvironment;
 import com.winlator.xenvironment.components.ALSAServerComponent;
 import com.winlator.xenvironment.components.GuestProgramLauncherComponent;
@@ -114,6 +115,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private com.pvzhe.hybrid.GameControls gameControls;
     private XEnvironment environment;
     private boolean packagedSession;
+    private boolean packagedDx11, packagedPanVk;
     private boolean waitingForWindow;
     private com.pvzhe.hybrid.GameStartup startup;
     private com.pvzhe.hybrid.LaunchChoice launchChoice;
@@ -230,6 +232,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         AppUtils.keepScreenOn(this);
         setContentView(R.layout.xserver_display_activity);
         packagedSession = getIntent().hasExtra("packaged_exe_dos");
+        packagedDx11 = packagedSession && getIntent().getBooleanExtra("packaged_dx11", false);
+        packagedPanVk = packagedDx11 && getIntent().getBooleanExtra("packaged_panvk", false);
         if (!packagedSession) ForegroundService.startSession(this, false);
         preloaderDialog = new PreloaderDialog(this);
         preferences = PreferenceManager.getDefaultSharedPreferences(this);
@@ -315,6 +319,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
 
             if (!BuildConfig.HAS_PULSEAUDIO) audioDriver = AudioDrivers.ALSA;
+            if (packagedDx11) {
+                graphicsDriver = GraphicsDrivers.TURNIP + "," + GraphicsDrivers.GLADIO;
+                dxwrapper = DXWrappers.DXVK;
+                dxwrapperConfig = "version=" + DefaultVersion.MAJOR_DXVK;
+                // Leave space for Wine's window decorations outside the client.
+                screenInfo = new ScreenInfo(screenInfo.width + 64, screenInfo.height + 48);
+            }
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             // 由 profile 控制 GLX 画面的垂直方向修正。
             com.pvzhe.hybrid.GameProfile presentProfile = com.pvzhe.hybrid.GameProfile.last;
@@ -331,7 +342,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (!packagedSession) preloaderDialog.show(R.string.starting_up);
 
         inputControlsManager = new InputControlsManager(this);
-        xServer = new XServer(this, screenInfo);
+        xServer = new XServer(this, screenInfo, packagedPanVk);
+        if (packagedDx11 && !packagedPanVk) xServer.getExtension(PresentExtension.class).useTurnipDx11();
         xServer.setWinHandler(winHandler);
         final String gameExe = getIntent().getStringExtra("packaged_exe_dos");
         final boolean hideDesktop = shortcut != null || getIntent().hasExtra("exec_path");
@@ -755,6 +767,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
             envVars.putAll(container.getEnvVars());
+            if (packagedDx11) {
+                envVars.remove("PVZ_NATIVE_FULLSCREEN");
+                envVars.put("WINEDLLOVERRIDES", (getIntent().getBooleanExtra("optimized_classic", false)
+                        ? "ddraw," : "") + "d3d11,dxgi=n,b");
+            }
             if (shortcut != null) envVars.putAll(shortcut.getExtra("envVars"));
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
 
@@ -806,6 +823,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String gate = launchChoice.prepare(rootFS.getTmpDir());
             if (gate != null) envVars.put("PVZ_LAUNCH_GATE", gate);
         }
+        if (packagedPanVk) com.pvzhe.hybrid.PanVkRuntime.configure(this, envVars);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
             logTime("guest launcher exited status=" + status);
@@ -1012,7 +1030,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         envVars.put("vblank_mode", "0");
 
         String cacheId = "";
-        if (graphicsDriver[0].equals(GraphicsDrivers.TURNIP)) {
+        if (packagedPanVk) cacheId = "panvk-r11";
+        else if (graphicsDriver[0].equals(GraphicsDrivers.TURNIP)) {
             cacheId += graphicsDriver[0]+"-"+graphicsDriverConfig[0].get("version", DefaultVersion.TURNIP);
         }
         else cacheId += graphicsDriver[0]+"-"+DefaultVersion.valueOf(graphicsDriver[0]);
@@ -1041,7 +1060,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             preferences.edit().remove("current_graphics_driver").apply();
         }
 
-        if (graphicsDriver[0].equals(GraphicsDrivers.TURNIP)) {
+        if (!packagedPanVk && graphicsDriver[0].equals(GraphicsDrivers.TURNIP)) {
             TurnipConfigDialog.setEnvVars(this, graphicsDriverConfig[0], envVars);
 
             if (changed) {

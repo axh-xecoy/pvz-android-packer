@@ -648,7 +648,7 @@ public final class ExportActivity extends Activity {
             actions.put("恢复安装包中的游戏文件", () -> dialog("恢复原始游戏目录？")
                     .setMessage("游戏目录内的修改将丢失，C 盘中的存档会保留。")
                     .setPositiveButton("恢复", (d, i) -> change("正在恢复……", stage ->
-                            payload.stageGame(getAssets(), Files.createDirectory(stage).toFile(), (m, p) -> {}))).show());
+                            payload.stageGame(this, Files.createDirectory(stage).toFile(), (m, p) -> {}))).show());
         List<String> keys = new ArrayList<>(actions.keySet());
         dialog("更多操作").setItems(keys.toArray(new String[0]), (d, i) -> actions.get(keys.get(i)).run()).show();
     }

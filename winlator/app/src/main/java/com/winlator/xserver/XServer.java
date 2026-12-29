@@ -47,7 +47,10 @@ public class XServer {
     private final EnumMap<Lockable, ReentrantLock> locks = new EnumMap<>(Lockable.class);
     private boolean relativeMouseMovement = false;
 
-    public XServer(XServerDisplayActivity activity, ScreenInfo screenInfo) {
+    public final boolean panVk;
+
+    public XServer(XServerDisplayActivity activity, ScreenInfo screenInfo, boolean panVk) {
+        this.panVk = panVk;
         this.activity = activity;
         this.screenInfo = screenInfo;
         cursorLocker = ENABLE_CURSOR_LOCKER ? new CursorLocker(this) : null;
@@ -208,6 +211,11 @@ public class XServer {
             new GenericEventExtension(this, opcode--),
             new XInputExtension(this, opcode--)
         };
+
+        if (panVk) {
+            extensions = java.util.Arrays.copyOf(extensions, extensions.length + 1);
+            extensions[extensions.length - 1] = new com.winlator.xserver.extensions.PanVkRegions(this, opcode);
+        }
 
         short nextEventId = 64;
         short nextErrorId = 128;

@@ -23,6 +23,8 @@ import zlib
 import pe_icon
 import pack_android
 import pack_classic
+import pack_dx11
+import pack_panvk
 import pack_output
 import pack_runtime
 import pack_signing
@@ -727,6 +729,12 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
         if runtime.get("profile", PROFILE) != PROFILE:
             raise PackError(f"runtime.profile must be {PROFILE}")
         metadata["runtime"] = {"profile": PROFILE}
+        if (mount is not None and machine == 0x14c and exe[:-1] == cwd
+                and "tuning" not in raw["runtime"]):
+            local = {name_key(k[-1]): v for k, v in files.items() if k[:-1] == cwd}
+            dx11 = pack_dx11.detect(files[exe], local, detected_exe_sha256 is not None)
+            if dx11 is not None:
+                metadata["runtime"]["dx11"] = dx11
         if runtime.get("nativeFullscreen"):
             metadata["runtime"]["nativeFullscreen"] = True
         if "box64" in runtime:
@@ -765,11 +773,16 @@ def validate_pack(root, expected_app_id=APP_ID, *, version=None, version_code=No
                 # This client also loads absolute system paths. Two ddraw instances
                 # split the device state, so deploy this pair only via Wine setup.
                 metadata["runtime"]["legacyD3D7"] = pack_classic.legacy_modules()
+                metadata["runtime"].pop("dx11", None)
             else:
                 files[dll] = pack_classic.renderer_module(tuning)
         else:
             pack_classic.verify(file_sha256(files[exe]), pack_classic.ORIGINAL, 'game EXE')
             files[dll] = pack_classic.modules()[1]
+    # Only ship PanVK when a real classic renderer and a DX11 switch are both present.
+    if tuning == pack_classic.GLES and metadata["runtime"].get("dx11", {}).get("config"):
+        pack_panvk.runtime_bytes()
+        metadata["runtime"]["dx11"]["panvk"] = True
     return Pack(metadata, icon, files, detected_exe_sha256, control_icons, load_tips(root) if payload else [])
 
 
@@ -834,6 +847,8 @@ def stage_pack(pack, generated):
             dest.rename(blob)
         manifest.append({"path": "/".join(parts), "sha256": sha256, "size": size})
     document = {**pack.metadata, "app": app, "files": manifest}
+    if document.get("runtime", {}).get("dx11", {}).get("panvk"):
+        pack_panvk.stage(assets / "panvk")
     for digest, image in pack.control_icons.items():
         (assets / "controls").mkdir(exist_ok=True)
         (assets / "controls" / (digest + ".png")).write_bytes(image)
@@ -877,6 +892,10 @@ def stage_pack(pack, generated):
 def verify_apk(apk, generated, document, runtime_hashes=None):
     pack_asset = "assets/packaged/pack.json"
     expected = {"assets/packaged/blobs/" + item["sha256"]: item for item in document["files"]}
+    if document.get("runtime", {}).get("dx11", {}).get("panvk"):
+        for name in pack_panvk.FILES:
+            source = generated / "assets/packaged/panvk" / name
+            expected["assets/packaged/panvk/" + name] = {"size": source.stat().st_size, "sha256": file_sha256(source)}
     for button in document.get("controls", {}).get("customs", []):
         if "icon" in button:
             item = button["icon"]
@@ -1175,6 +1194,11 @@ def main(argv=None):
                   f"preset={runtime.get('tuning', 'default')} box64={runtime.get('box64', 'builtin')}")
         if "legacyD3D7" in runtime:
             print("Detected legacy D3D7 font renderer. Using the Wine SysWOW64 compatibility pair.")
+        if runtime.get("dx11", {}).get("panvk"):
+            print("Bundled PanVK for Mali-G925 (4 KiB pages), without automatic renderer fallback.")
+        if "dx11" in runtime:
+            print("Detected D3D11 device creation. Turnip + DXVK on compatible Adreno GPUs. "
+                  f"Switch: {runtime['dx11'].get('config', 'direct import')}")
         previous = None
         if args.variant == "release":
             pack_output.check_history(release_history(repo, app), app)

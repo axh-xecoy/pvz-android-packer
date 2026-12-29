@@ -125,6 +125,7 @@ public class BootActivity extends Activity implements Provisioner.Progress {
     private void start() {
         if (started) return;
         started = true;
+        if (choice != null) choice.waitForDeployment();
         if (loadingTip != null) findViewById(R.id.boot_tip).setVisibility(View.VISIBLE);
         if (packaged) startupProgress.prepare(0);
 
@@ -157,13 +158,18 @@ public class BootActivity extends Activity implements Provisioner.Progress {
 
     private void launch(Provisioner.Result result, GameProfile profile) {
         if (isFinishing() || isDestroyed()) return;
-        if (choice != null) {
-            if (choice.filesSelected()) {
-                choice.open(result.containerId);
-                return;
-            }
-            choice.close();
+        if (choice != null && choice.filesSelected()) {
+            choice.open(result.containerId);
+            return;
         }
+        // Finish deployment before reporting driver errors so a retry cannot
+        // reinstall the game and file management remains available.
+        if (result.backend.error != null) {
+            if (choice != null) choice.allowFileManagement(result.containerId);
+            fail(new IllegalStateException(result.backend.error));
+            return;
+        }
+        if (choice != null) choice.close();
         Intent intent = new Intent(this, XServerDisplayActivity.class);
         // Android can recreate the display activity directly after killing a
         // background process. The original intent survives, static fields do not.
@@ -177,6 +183,8 @@ public class BootActivity extends Activity implements Provisioner.Progress {
             intent.putExtra("optimized_classic", profile.packagedPayload.optimizedClassic);
             intent.putExtra("gles_scene", profile.packagedPayload.glesScene);
             intent.putExtra("legacy_d3d7", profile.packagedPayload.legacyD3D7);
+            intent.putExtra("packaged_dx11", result.backend != Dx11Switch.Backend.CLASSIC);
+            intent.putExtra("packaged_panvk", result.backend == Dx11Switch.Backend.PANVK);
             intent.putExtra("cmp_box64", profile.packagedPayload.cmpBox64);
             intent.putExtra("controls_json", profile.packagedPayload.controlsJson);
             intent.putExtra(EXTRA_LOADING_TIP, loadingTip);

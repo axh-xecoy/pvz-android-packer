@@ -29,7 +29,10 @@ import com.winlator.xserver.events.PresentConfigureNotify;
 import com.winlator.xserver.events.PresentIdleNotify;
 
 import java.io.IOException;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -42,12 +45,19 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
     private final SparseArray<PresentEvent> events = new SparseArray<>();
     private SyncExtension syncExtension;
     private long eglContextPtr;
+    private boolean turnipDx11;
+    private ThreadPoolExecutor panVkQueue;
+
+    public void useTurnipDx11() {
+        turnipDx11 = true;
+    }
     private ScheduledExecutorService idleNotifyScheduler;
 
     private static abstract class ClientOpcodes {
         private static final byte QUERY_VERSION = 0;
         private static final byte PRESENT_PIXMAP = 1;
         private static final byte SELECT_INPUT = 3;
+        private static final byte QUERY_CAPABILITIES = 4;
     }
 
     private static class PresentEvent {
@@ -172,6 +182,25 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         Drawable content = window.getContent();
         if (pixmap != null && content.visual.depth != pixmap.drawable.visual.depth) throw new BadMatch();
 
+        if (xServer.panVk && pixmap != null && pixmap.drawable.getOnDestroyListener() instanceof PanVkBuffer) {
+            // Wait in submission order without blocking X input or the GL renderer.
+            if (panVkQueue == null) {
+                panVkQueue = new ThreadPoolExecutor(0, 1, 5, TimeUnit.SECONDS,
+                        new ArrayBlockingQueue<>(8), task -> new Thread(task, "PanVK-Present"));
+            }
+            PanVkBuffer buffer = (PanVkBuffer)pixmap.drawable.getOnDestroyListener();
+            buffer.retain();
+            try {
+                panVkQueue.execute(() -> presentPanVk(window, pixmap, serial, idleFence, targetMSC, xOff, yOff));
+            } catch (RejectedExecutionException full) {
+                buffer.release();
+                long now = System.nanoTime() / 1000L;
+                sendCompleteNotify(window, serial, CompleteKind.PIXMAP, CompleteMode.SKIP, now, now / (1000000 / 60));
+                sendIdleNotify(window, pixmap, serial, idleFence);
+            }
+            return;
+        }
+
         final int frameTime = 1000000 / 60;
         long ust = System.nanoTime() / 1000L;
         long msc = ust / frameTime;
@@ -184,10 +213,19 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
                 if (srcTexture instanceof GPUImage) {
                     if (eglContextPtr == 0) createCopyEGLContext(client);
                     content.setData(null);
-                    content.getTexture().copyFromSource(srcTexture);
+                    Texture target = content.getTexture();
+                    target.copyFromSource(srcTexture);
+                    if (turnipDx11) {
+                        // Only a hardware Present copy has DXVK's orientation and channels.
+                        target.setFlipY(false);
+                        target.setSwapRB(false);
+                        xServer.getRenderer().onDx11Present(window);
+                    }
                     content.forceUpdate();
                 }
-                else content.copyArea((short)0, (short)0, xOff, yOff, pixmap.drawable.width, pixmap.drawable.height, pixmap.drawable);
+                else {
+                    content.copyArea((short)0, (short)0, xOff, yOff, pixmap.drawable.width, pixmap.drawable.height, pixmap.drawable);
+                }
 
                 if (targetMSC > 0) {
                     sendIdleNotifyScheduled(window, pixmap, serial, idleFence);
@@ -195,6 +233,38 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
                 else sendIdleNotify(window, pixmap, serial, idleFence);
             }
             else content.forceUpdate();
+        }
+    }
+
+    private void presentPanVk(Window window, Pixmap pixmap, int serial, int idleFence,
+                              long targetMSC, short xOff, short yOff) {
+        Drawable src = pixmap.drawable;
+        PanVkBuffer buffer = (PanVkBuffer)src.getOnDestroyListener();
+        // Retain the mapping until the read ends, even if Wine frees the pixmap in flight.
+        boolean ready = buffer.beginRead();
+        try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.PIXMAP_MANAGER)) {
+            try {
+                if (xServer.pixmapManager.getPixmap(pixmap.id) != pixmap
+                        || xServer.windowManager.getWindow(window.id) != window) return;
+                if (ready) {
+                    Drawable content = window.getContent();
+                    synchronized (content.renderLock) {
+                        content.getTexture().setFlipY(false);
+                        content.getTexture().setSwapRB(false);
+                        xServer.getRenderer().onDx11Present(window);
+                        content.copyArea((short)0, (short)0, xOff, yOff, src.width, src.height, src);
+                    }
+                }
+            } finally {
+                if (ready) buffer.endRead();
+            }
+            long ust = System.nanoTime() / 1000L;
+            sendCompleteNotify(window, serial, CompleteKind.PIXMAP,
+                    ready ? CompleteMode.COPY : CompleteMode.SKIP, ust, ust / (1000000 / 60));
+            if (targetMSC > 0) sendIdleNotifyScheduled(window, pixmap, serial, idleFence);
+            else sendIdleNotify(window, pixmap, serial, idleFence);
+        } finally {
+            buffer.release();
         }
     }
 
@@ -240,6 +310,18 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         switch (opcode) {
             case ClientOpcodes.QUERY_VERSION :
                 queryVersion(client, inputStream, outputStream);
+                break;
+            case ClientOpcodes.QUERY_CAPABILITIES:
+                if (!xServer.panVk) throw new BadImplementation();
+                client.skipRequest();
+                try (XStreamLock lock = outputStream.lock()) {
+                    outputStream.writeByte(RESPONSE_CODE_SUCCESS);
+                    outputStream.writeByte((byte)0);
+                    outputStream.writeShort(client.getSequenceNumber());
+                    outputStream.writeInt(0);
+                    outputStream.writeInt(1); // PresentCapabilityAsync
+                    outputStream.writePad(20);
+                }
                 break;
             case ClientOpcodes.PRESENT_PIXMAP:
                 try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.PIXMAP_MANAGER)) {
