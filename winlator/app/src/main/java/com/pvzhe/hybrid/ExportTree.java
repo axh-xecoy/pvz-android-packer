@@ -130,6 +130,7 @@ final class ExportTree {
         private final Map<String, String> spellings = new HashMap<>();
         private final Set<String> entries = new HashSet<>();
         private long remaining = MAX_BYTES;
+        private int files;
 
         Incoming(Path stage) throws IOException {
             this.stage = Files.createDirectory(stage);
@@ -157,6 +158,7 @@ final class ExportTree {
                 try (OutputStream out = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW)) {
                     remaining -= copy(data, out, remaining);
                 }
+                files++;
             }
         }
 
@@ -183,6 +185,22 @@ final class ExportTree {
         }
 
         boolean empty() { return entries.isEmpty(); }
+        int fileCount() { return files; }
+    }
+
+    // Only matching files count. Shared directories can contain entirely new files.
+    int countOverwrites(File current, Path stage) throws IOException {
+        int count = 0;
+        for (File file : list(current)) {
+            Path incoming = stage.resolve(file.getName());
+            if (file.isDirectory()) {
+                if (Files.isDirectory(incoming, NOFOLLOW_LINKS))
+                    count += countOverwrites(file, incoming);
+            } else if (Files.isRegularFile(incoming, NOFOLLOW_LINKS)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     // Merge keeps unrelated files. For a full restore the staged tree stands alone.

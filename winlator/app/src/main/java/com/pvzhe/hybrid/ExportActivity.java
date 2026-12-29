@@ -440,8 +440,8 @@ public final class ExportActivity extends Activity {
                 if (file == null || !"content".equals(file.getScheme())) return;
                 files.add(file);
             }
-            confirmImport(code, files);
-        } else if (uri != null && code <= ZIP) confirmImport(code, Collections.singletonList(uri));
+            prepareImport(code, files);
+        } else if (uri != null && code <= ZIP) prepareImport(code, Collections.singletonList(uri));
         else if (uri != null) {
             List<File> files = targets();
             run("正在导出……", () -> {
@@ -452,30 +452,74 @@ public final class ExportActivity extends Activity {
         }
     }
 
-    private void confirmImport(int code, List<Uri> inputs) {
-        AlertDialog.Builder confirm = dialog("导入到「" + current.getName() + "」")
-                .setMessage((game ? "只导入可信文件，替换程序或 DLL 会改变游戏行为。\n\n" : "")
-                        + "合并会覆盖同名文件，保留其他内容。退出前可撤销最近一次更改。")
-                .setPositiveButton("合并导入", (d, i) -> importData(code, inputs, false));
-        if (code != FILES && !(gameRoot && root.equals(current))) {
-            confirm.setNeutralButton("完整替换", (d, i) ->
-                    dialog("完整替换当前目录？").setMessage("未包含在导入内容中的文件也会被移除。建议先导出备份。")
-                        .setPositiveButton("替换", (v, j) -> importData(code, inputs, true)).show());
-        }
-        confirm.show();
+    private void prepareImport(int code, List<Uri> inputs) {
+        PendingImport pending = new PendingImport();
+        run("正在检查导入内容……", () -> pending.read(code, inputs), () -> pending.confirm(code));
     }
 
-    private void importData(int code, List<Uri> inputs, boolean replace) {
-        change("正在导入……", stage -> {
-            ExportTree.Incoming incoming = new ExportTree.Incoming(stage);
-            for (Uri uri : inputs) {
-                if (code == TREE) documents.importTree(incoming, uri);
-                else if (code == ZIP) documents.importZip(incoming, uri);
-                else documents.importFile(incoming, uri);
+    // Read a picker URI only once. Commit the exact bytes the player reviewed.
+    private final class PendingImport {
+        private final Path staged = work.resolve("incoming");
+        private String summary;
+        private int overwrites;
+
+        void read(int code, List<Uri> inputs) throws Exception {
+            ExportTree.remove(staged);
+            try {
+                ExportTree.Incoming incoming = new ExportTree.Incoming(staged);
+                String fileName = null;
+                for (Uri uri : inputs) {
+                    if (code == TREE) documents.importTree(incoming, uri);
+                    else if (code == ZIP) documents.importZip(incoming, uri);
+                    else fileName = documents.importFile(incoming, uri);
+                }
+                if (incoming.empty()) throw new IOException("没有可导入的内容");
+                if (fileName != null && inputs.size() == 1) {
+                    summary = "已选择「" + fileName + "」。";
+                } else {
+                    summary = incoming.fileCount() == 0 ? "将导入空文件夹。" : "将导入 " + incoming.fileCount() + " 个文件。";
+                }
+                overwrites = store.countOverwrites(current, staged);
+            } catch (Exception e) {
+                ExportTree.remove(staged);
+                throw e;
             }
-            if (incoming.empty()) throw new IOException("所选目录为空，未作修改");
-            if (!replace) store.retain(current, stage, Collections.emptySet());
-        });
+        }
+
+        private AlertDialog.Builder prompt(String heading) {
+            return dialog(heading).setNegativeButton("取消", (d, i) -> discard())
+                    .setOnCancelListener(d -> discard());
+        }
+
+        private void discard() {
+            IO.execute(() -> {
+                try { ExportTree.remove(staged); }
+                catch (IOException ignored) { /* Retried before the next import. */ }
+            });
+        }
+
+        void confirm(int code) {
+            String target = root.equals(current) ? label : current.getName();
+            String message = summary;
+            if (overwrites > 0)
+                message += "\n将覆盖 " + overwrites + " 个同名文件，其他文件保留。";
+            AlertDialog.Builder confirm = prompt("导入到「" + target + "」？")
+                    .setMessage(message)
+                    .setPositiveButton(overwrites > 0 ? "覆盖并导入" : "导入", (d, i) -> apply(false));
+            if (!items.isEmpty() && code != FILES && !(gameRoot && root.equals(current))) {
+                confirm.setNeutralButton("完整替换", (d, i) ->
+                        prompt("完整替换当前目录？").setMessage("当前目录将只保留本次导入的内容。建议先导出备份。")
+                                .setPositiveButton("替换", (v, j) -> apply(true)).show());
+            }
+            confirm.show();
+        }
+
+        private void apply(boolean replace) {
+            change("正在导入……", stage -> {
+                Files.move(staged, stage);
+                if (!replace) store.retain(current, stage, Collections.emptySet());
+            });
+        }
     }
 
     private void remember(boolean move) {

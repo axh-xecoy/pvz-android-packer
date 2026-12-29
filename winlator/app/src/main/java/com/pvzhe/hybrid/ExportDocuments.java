@@ -29,11 +29,13 @@ final class ExportDocuments {
         return out;
     }
 
-    void importFile(ExportTree.Incoming data, Uri uri) throws IOException {
+    String importFile(ExportTree.Incoming data, Uri uri) throws IOException {
         try (Cursor row = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
              InputStream in = read(uri)) {
             if (row == null || !row.moveToFirst()) throw new IOException("无法读取文件名");
-            data.put(ExportTree.valid(row.getString(0)), in);
+            String name = ExportTree.valid(row.getString(0));
+            data.put(name, in);
+            return name;
         }
     }
 

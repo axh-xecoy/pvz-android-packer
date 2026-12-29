@@ -29,6 +29,7 @@ public final class ExportTreeTest {
         data.put("3.15", null);
         data.put("Empty", null);
         data.put("Café", null);
+        assert data.fileCount() == 1;
         reject(() -> data.put("Cafe\u0301/test", content()));
         reject(() -> data.put("empty/file", content()));
         reject(() -> data.put("3.15/game1_514.dat", content()));
@@ -59,6 +60,7 @@ public final class ExportTreeTest {
             if (!name.equals("3.15/game.dat")) reject(() -> data.unzip(archive.toFile()));
             else {
                 data.unzip(archive.toFile());
+                assert data.fileCount() == 2;
                 assert Files.size(stage.resolve(name)) == 1;
             }
         }
@@ -66,6 +68,16 @@ public final class ExportTreeTest {
         reject(() -> data.unzip(archive.toFile()));
         if (FileSystems.getDefault().supportedFileAttributeViews().contains("unix")) {
             ExportTree tree = new ExportTree(stage.toFile());
+            ExportTree.Incoming preview = new ExportTree.Incoming(root.resolve("preview"));
+            preview.put("3.15/new.dat", content());
+            preview.put("other/game.dat", content());
+            assert tree.countOverwrites(stage.toFile(), preview.stage) == 0;
+            preview.put("3.15/game.dat", content());
+            assert tree.countOverwrites(stage.toFile(), preview.stage) == 1;
+            preview.put("3.15/game1_514.dat", content());
+            assert tree.countOverwrites(stage.toFile(), preview.stage) == 2;
+            assert tree.countOverwrites(stage.resolve("Empty").toFile(), preview.stage) == 0;
+            assert Files.size(stage.resolve("3.15/game.dat")) == 1;
             List<File> selection = Collections.singletonList(stage.resolve("3.15").toFile());
             File folder = selection.get(0);
             File child = stage.resolve("3.15/game1_514.dat").toFile();
